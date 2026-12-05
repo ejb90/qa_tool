@@ -6,6 +6,8 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/qa-tool)](https://pypi.org/project/qa-tool/)
 [![License](https://img.shields.io/github/license/ejb90/qa_tool)](LICENSE.md)
 
+**[Read the documentation on GitHub Pages](https://ejb90.github.io/qa_tool/)**
+
 QA Tool collects run metadata in DuckDB and exposes it through a Streamlit dashboard and a Rich command-line interface. It is designed for regression and quality-assurance results that have scalar metadata plus optional artifact files such as Parquet time series.
 
 ## Capabilities
