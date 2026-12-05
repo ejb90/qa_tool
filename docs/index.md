@@ -2,6 +2,9 @@
 
 QA Tool is a small system for collecting, browsing, comparing, and exporting quality-assurance run data. It stores run metadata in DuckDB, retains a link to each run's artifact directory, and offers the same analysis through a Streamlit web application or a Rich-powered command line.
 
+!!! tip "Try the hosted example"
+    Explore the example database in the [hosted Streamlit demo](https://apptool-kgot2gkatwwj5qzxn5esrm.streamlit.app/).
+
 ![QA Tool architecture](assets/architecture.svg){ loading=lazy }
 
 ## Choose an interface
