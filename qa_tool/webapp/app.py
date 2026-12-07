@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,11 +17,13 @@ import streamlit as st
 # both from a repository checkout and from an installed distribution.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DATABASE = PROJECT_ROOT / "examples" / "runs.duckdb"
+NEW_EXAMPLE_DATABASE = PROJECT_ROOT / "examples" / "runs-new.duckdb"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from qa_tool.webapp.data import (  # noqa: E402
     DatabaseRevision,
+    RunFilters,
     clear_database_caches,
     count_runs,
     database_cache_generation,
@@ -46,12 +49,15 @@ from qa_tool.webapp.views import (  # noqa: E402
     show_compare_collection,
     show_compare_run,
     show_models_tab,
+    show_outlier_runs,
     show_pie_charts,
+    show_regression_policies,
     show_run_detail,
     show_saved_comparisons,
     show_version_comparison,
     show_versions_tab,
 )
+from qa_tool.webapp.views.activity import show_trends, show_whats_new  # noqa: E402
 
 
 def cli_app_options(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -71,8 +77,10 @@ def cli_settings_path(argv: Sequence[str] | None = None) -> str | None:
 def resolve_database_path(configured_path: str | Path) -> Path:
     """Use the repository example only when the default live database is absent."""
     database_path = Path(configured_path)
-    if database_path == Path("runs.duckdb") and not database_path.exists() and EXAMPLE_DATABASE.exists():
-        return EXAMPLE_DATABASE
+    if database_path == Path("runs.duckdb") and not database_path.exists():
+        for example in (NEW_EXAMPLE_DATABASE, EXAMPLE_DATABASE):
+            if example.exists():
+                return example
     return database_path
 
 
@@ -125,6 +133,8 @@ def main(settings_path: str | Path | None = None) -> None:
 
     configured_tabs = [
         ("overview", "Overview"),
+        ("whats_new", "What's New"),
+        ("trends", "Trends"),
         (
             "all_runs",
             "All Runs",
@@ -137,6 +147,8 @@ def main(settings_path: str | Path | None = None) -> None:
         ("pie_charts", "Pie Charts"),
         ("run_detail", "Run Detail"),
         ("saved_comparisons", "Saved Comparisons"),
+        ("regression_policies", "Regression Policies"),
+        ("outliers", "Outlier Runs"),
     ]
     enabled_tabs = [(key, label) for key, label in configured_tabs if settings["tabs"].get(key, True)]
     if not enabled_tabs:
@@ -168,6 +180,8 @@ def main(settings_path: str | Path | None = None) -> None:
     st.session_state["_qa_tool_url_view"] = active_key
     if active_key != "saved_comparisons" and requested_view == active_key and "comparison" in st.query_params:
         del st.query_params["comparison"]
+    if active_key != "run_detail" and requested_view == active_key and "run" in st.query_params:
+        del st.query_params["run"]
     enabled_tab_labels = [(key, label) for key, label in enabled_tabs if key != "overview"]
 
     if active_key == "saved_comparisons":
@@ -217,6 +231,13 @@ def main(settings_path: str | Path | None = None) -> None:
             revision,
             cache_generation,
         )
+        if active_key in {"whats_new", "trends"}:
+            with active_tab:
+                if active_key == "whats_new":
+                    show_whats_new(settings, revision, cache_generation, schema, max_query_rows)
+                else:
+                    show_trends(settings, revision, cache_generation, schema)
+            return
         filter_options = load_run_filter_options(
             str(db_path),
             model_column,
@@ -230,6 +251,33 @@ def main(settings_path: str | Path | None = None) -> None:
 
     metrics = list(schema.metrics)
     filters, metrics = select_run_filters(filter_options, metrics, settings)
+    if active_key in {"regression_policies", "outliers"}:
+        metrics = list(schema.metrics)
+    if active_key == "outliers":
+        with active_tab:
+            if not filters.models or not filters.versions:
+                st.info("Select models and versions in the shared filters first.")
+                return
+            requested_peer = (st.query_params.get("model"), st.query_params.get("version"))
+            if requested_peer != st.session_state.get("_outlier_link_target"):
+                for value, options, widget in (
+                    (requested_peer[0], filters.models, "outlier_model"),
+                    (requested_peer[1], filters.versions, "outlier_version"),
+                ):
+                    if value is not None:
+                        if value in options:
+                            st.session_state[widget] = value
+                        else:
+                            st.warning(f"Linked peer value `{value}` is unavailable in the shared filters.")
+            model = st.selectbox("Peer model", filters.models, key="outlier_model")
+            version = st.selectbox("Peer version", filters.versions, key="outlier_version")
+            st.query_params["model"] = str(model)
+            st.query_params["version"] = str(version)
+            st.session_state["_outlier_link_target"] = (str(model), str(version))
+        filters = replace(filters, models=(model,), versions=(version,))
+    if active_key == "run_detail" and st.query_params.get("run"):
+        filters = RunFilters(uid=st.query_params["run"])
+        metrics = list(schema.metrics)
     try:
         statistics = load_run_statistics(
             str(db_path),
@@ -263,11 +311,14 @@ def main(settings_path: str | Path | None = None) -> None:
     view_columns = {
         "versions": ["modified"],
         "models": ["modified"],
+        "outliers": ["modified"],
         "compare_run": ["artifact"],
         "run_detail": ["artifact"],
     }.get(active_key, [])
-    if active_key == "compare_collection":
+    if active_key in {"compare_collection", "regression_policies"}:
         view_columns = [column for column in schema.columns if column not in schema.metrics]
+    if active_key in {"models", "versions", "compare_versions", "compare_collection"}:
+        view_columns = [*view_columns, *schema.metrics]
     projected_columns = tuple(
         dict.fromkeys(column for column in [*base_columns, *view_columns, *metrics] if column in schema.columns)
     )
@@ -301,15 +352,37 @@ def main(settings_path: str | Path | None = None) -> None:
 
     with active_tab:
         if active_key == "versions":
-            show_versions_tab(filtered, settings, metrics, plot_height)
+            show_versions_tab(
+                filtered,
+                settings,
+                metrics,
+                plot_height,
+                evidence_metrics=list(schema.metrics),
+                complete_selection=matching_rows <= max_query_rows,
+            )
         elif active_key == "models":
-            show_models_tab(filtered, settings, metrics, plot_height)
+            show_models_tab(
+                filtered,
+                settings,
+                metrics,
+                plot_height,
+                evidence_metrics=list(schema.metrics),
+                complete_selection=matching_rows <= max_query_rows,
+            )
         elif active_key == "compare_versions":
             show_tab_summary(filtered, settings, "compare_versions", metrics, statistics)
-            show_version_comparison(filtered, settings, metrics, plot_height)
+            show_version_comparison(
+                filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
+            )
         elif active_key == "compare_collection":
             show_tab_summary(filtered, settings, "compare_collection", metrics, statistics)
-            show_compare_collection(filtered, settings, metrics, plot_height)
+            show_compare_collection(
+                filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
+            )
+        elif active_key == "regression_policies":
+            show_regression_policies(filtered, settings, metrics, complete_selection=matching_rows <= max_query_rows)
+        elif active_key == "outliers":
+            show_outlier_runs(filtered, metrics, complete_selection=matching_rows <= max_query_rows)
         elif active_key == "compare_run":
             show_compare_run(filtered, settings, metrics, plot_height)
         elif active_key == "pie_charts":

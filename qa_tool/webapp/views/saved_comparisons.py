@@ -57,6 +57,29 @@ def show_saved_comparisons(settings: dict[str, Any]) -> None:
 
     with st.expander("Snapshot manifest"):
         st.json(archive.manifest)
+    gate = archive.manifest.get("gate")
+    if isinstance(gate, dict):
+        st.subheader("Regression gate")
+        st.write(
+            f"Status: {gate.get('status', 'unknown')}; passed: {gate.get('passed', 0)}; failed: {gate.get('failed', 0)}"
+        )
+        for failure in gate.get("failures", []):
+            st.write(failure)
+        if not failures:
+            with st.expander("Evaluated policy"):
+                st.code((archive.path / "gate-policy.toml").read_text(encoding="utf-8"), language="toml")
+            st.download_button(
+                "Download evaluated policy TOML",
+                (archive.path / "gate-policy.toml").read_bytes(),
+                file_name="gate-policy.toml",
+                mime="application/toml",
+            )
+            st.download_button(
+                "Download gate results JUnit XML",
+                (archive.path / "gate-results.xml").read_bytes(),
+                file_name="gate-results.xml",
+                mime="application/xml",
+            )
     st.subheader("Comparison")
     st.dataframe(pd.read_parquet(archive.path / "comparison.parquet"), use_container_width=True, hide_index=True)
     with st.expander("Recorded input runs"):

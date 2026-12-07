@@ -11,7 +11,9 @@ from packaging.version import Version
 
 from qa_tool.core.queries import aggregate_runs, model_mean_cdf_data
 from qa_tool.webapp.exports import show_export_download
+from qa_tool.webapp.heatmaps import show_model_evidence
 from qa_tool.webapp.summaries import modified_filtered_runs, show_tab_summary
+from qa_tool.webapp.views.outliers import show_outlier_link
 
 
 def show_versions_tab(
@@ -19,9 +21,15 @@ def show_versions_tab(
     settings: dict[str, Any],
     metrics: list[str],
     plot_height: int,
+    *,
+    evidence_metrics: list[str] | None = None,
+    complete_selection: bool = True,
 ) -> None:
     """Handle show versions tab."""
     tab_filtered = modified_filtered_runs(filtered, "versions")
+    show_model_evidence(
+        tab_filtered, settings, evidence_metrics or metrics, "versions_evidence", complete_selection=complete_selection
+    )
     show_tab_summary(tab_filtered, settings, "versions", metrics)
     show_version_tables(tab_filtered, metrics, plot_height)
 
@@ -176,6 +184,7 @@ def show_version_cdf_plot(
         yaxis_range=[0, 1.02],
     )
     st.plotly_chart(fig, use_container_width=True)
+    show_outlier_link(version_runs, version=str(selected_version), key="versions_outliers")
     return {
         f"cdf_version_{selected_version}_{selected_metric}": model_values,
         f"cdf_stats_version_{selected_version}_{selected_metric}": stats,

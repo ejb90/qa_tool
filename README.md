@@ -1,12 +1,14 @@
 # QA Tool
 
 [![Tests](https://github.com/ejb90/qa_tool/actions/workflows/test.yml/badge.svg)](https://github.com/ejb90/qa_tool/actions/workflows/test.yml)
-[![Documentation](https://readthedocs.org/projects/qa-tool/badge/?version=latest)](https://qa-tool.readthedocs.io/en/latest/)
+[![Documentation](https://github.com/ejb90/qa_tool/actions/workflows/pages.yml/badge.svg)](https://ejb90.github.io/qa_tool/)
 [![PyPI](https://img.shields.io/pypi/v/qa-tool)](https://pypi.org/project/qa-tool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/qa-tool)](https://pypi.org/project/qa-tool/)
 [![License](https://img.shields.io/github/license/ejb90/qa_tool)](LICENSE.md)
 
 **[Read the documentation on GitHub Pages](https://ejb90.github.io/qa_tool/)**
+
+The Read the Docs site is not live. Use GitHub Pages for the published documentation.
 
 QA Tool collects run metadata in DuckDB and exposes it through a Streamlit dashboard and a Rich command-line interface. It is designed for regression and quality-assurance results that have scalar metadata plus optional artifact files such as Parquet time series.
 
@@ -35,7 +37,7 @@ pip install "qa-tool[png]"   # Static Plotly PNG export
 pip install "qa-tool[docs]"  # Build this MkDocs site
 ```
 
-See the [installation guide](https://qa-tool.readthedocs.io/en/latest/installation/) for uv development setup and combined extras.
+See the [installation guide](https://ejb90.github.io/qa_tool/installation/) for uv development setup and combined extras.
 
 ## Quick start
 
@@ -86,17 +88,17 @@ qa-tool archive list
 
 ## Documentation
 
-- [Getting started](https://qa-tool.readthedocs.io/en/latest/getting-started/)
-- [Data ingestion](https://qa-tool.readthedocs.io/en/latest/ingestion/)
-- [Configuration](https://qa-tool.readthedocs.io/en/latest/configuration/)
-- [Command line](https://qa-tool.readthedocs.io/en/latest/cli/)
-- [Plots and exports](https://qa-tool.readthedocs.io/en/latest/plotting/)
-- [Comparison archives](https://qa-tool.readthedocs.io/en/latest/comparison-archives/)
-- [Web application](https://qa-tool.readthedocs.io/en/latest/web-app/)
-- [Deployment](https://qa-tool.readthedocs.io/en/latest/deployment/)
-- [Python API](https://qa-tool.readthedocs.io/en/latest/api/)
+- [Getting started](https://ejb90.github.io/qa_tool/getting-started/)
+- [Data ingestion](https://ejb90.github.io/qa_tool/ingestion/)
+- [Configuration](https://ejb90.github.io/qa_tool/configuration/)
+- [Command line](https://ejb90.github.io/qa_tool/cli/)
+- [Plots and exports](https://ejb90.github.io/qa_tool/plotting/)
+- [Comparison archives](https://ejb90.github.io/qa_tool/comparison-archives/)
+- [Web application](https://ejb90.github.io/qa_tool/web-app/)
+- [Deployment](https://ejb90.github.io/qa_tool/deployment/)
+- [Python API](https://ejb90.github.io/qa_tool/api/)
 
-The complete manual is built with MkDocs and published on [Read the Docs](https://qa-tool.readthedocs.io/).
+The complete manual is built with MkDocs and published on [GitHub Pages](https://ejb90.github.io/qa_tool/).
 
 ## Development
 

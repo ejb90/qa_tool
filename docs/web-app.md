@@ -6,6 +6,16 @@ Run the dashboard with:
 qa-tool serve
 ```
 
+## Hosted example
+
+Try the [hosted Streamlit demo](https://apptool-kgot2gkatwwj5qzxn5esrm.streamlit.app/) with the example database.
+The screenshots below were captured from the hosted app on 7 December 2026.
+Open each linked view to explore it interactively.
+
+| [Overview](https://apptool-kgot2gkatwwj5qzxn5esrm.streamlit.app/?view=overview) | [All Runs](https://apptool-kgot2gkatwwj5qzxn5esrm.streamlit.app/?view=all_runs) | [Pie Charts](https://apptool-kgot2gkatwwj5qzxn5esrm.streamlit.app/?view=pie_charts) |
+| --- | --- | --- |
+| ![Hosted overview with stored run, version, and model counts](assets/streamlit-hosted-overview.jpg){ loading=lazy } | ![Hosted run browser with search, pagination, and example rows](assets/streamlit-hosted-all-runs.jpg){ loading=lazy } | ![Hosted donut chart showing run counts by model](assets/streamlit-hosted-pie-chart.jpg){ loading=lazy } |
+
 ## Trust and access model
 
 QA Tool is intended for trusted local or internal networks. An administrator
@@ -21,8 +31,9 @@ untrusted network must add TLS and authentication at that boundary; exposing
 QA Tool directly to the public internet is outside the supported trust model.
 
 Trusted dashboard users can inspect the configured run data and artifacts,
-perform comparisons, and save comparison snapshots to the shared comparison
-archive. Saving requires the service process to have write access to
+perform comparisons, save regression policy revisions to `[policies].save_path`,
+and save comparison snapshots to the shared comparison archive. Policy saving
+requires write access to the policy directory. Snapshot saving requires the service process to have write access to
 `[archive].save_path`; it does not grant users write access to DuckDB or the
 artifact store. Saved comparisons are visible to every dashboard user who can
 read the configured archive search paths. They are not private per-user
@@ -98,6 +109,8 @@ Database-backed views show the resolved data revision, modification time, size, 
 
 | Page | What it provides |
 | --- | --- |
+| What's New | Recent run timestamps, affected models/versions, and recent outlier candidates against historical peers. |
+| Trends | Process-hours, memory HWM, model/user counts, and platform activity over time. |
 | Overview | Stored `run_summary` quantities and quick links. |
 | All Runs | Filtered raw run table, configurable column order, and downloads. |
 | Versions | Per-version model tables, version metric plots, and CDFs. |
@@ -107,6 +120,8 @@ Database-backed views show the resolved data revision, modification time, size, 
 | Compare Run | Scalar and artifact-level comparison of two individual runs. |
 | Pie Charts | Run-count or metric-total donut charts by model or version. |
 | Run Detail | Artifact inspection and Parquet time-series plots. |
+| Outlier Runs | Find individual runs unusual in any selected parameter within one model/version cohort. |
+| Regression Policies | Edit per-parameter tolerances, save policy revisions, preview gates, and preserve evaluated evidence. |
 | Saved Comparisons | Verify, inspect, and download comparison snapshots without recalculating from DuckDB. |
 
 ??? example "Example analysis paths"
@@ -124,11 +139,39 @@ Compare Versions presents base/test means and standard deviations, percentage di
 
 ![Web app version comparison table with model percentage differences and standard deviations](assets/webapp-compare-versions.png){ loading=lazy }
 
+## Activity
+
+**What's New** uses `[whats_new].days` to highlight recent run timestamps and
+unusual recent runs. **Trends** aggregates usage and activity from all matching
+rows, with optional metadata mappings for compute, memory, user, and platform.
+See [Activity tabs](activity.md) and the
+[trend metadata ingestion contract](ingestion.md#metadata-for-compute-user-and-platform-trends).
+
+## Outlier runs
+
+Open **Outlier Runs** to screen any selected metric against model/version
+peers using median/MAD scores. It includes ranked candidates, per-run evidence,
+a run-by-parameter heatmap, a distribution plot, CSV downloads, and exact
+Run Detail links. A single unusual parameter is enough to flag a run. See
+[Outlier runs](outliers.md) for thresholds, evidence requirements, and limitations.
+
+## Heatmaps
+
+**Compare Versions**, **Compare Collection**, and **Regression Policies**
+include policy-based regression heatmaps. **Models** and **Versions** also
+provide a **Model coverage and stability** section with model-by-version
+coverage counts and policy pass rates against a chosen reference version.
+Sample thresholds keep insufficient evidence grey. See
+[Regression heatmaps](regression-gates.md#regression-heatmaps) for colour scales,
+reference selection, sample requirements, and interpretation.
+
 ## Filters and downloads
 
 Non-overview pages expose shared model, version, date, and metric filters. The All Runs tab can download the current bounded page as CSV, JSON, or a pandas pickle. Choose the table's columns and order in `[tables.all_runs].columns`.
 
 ![All Runs page with shared sidebar filters and detailed run table](assets/webapp-all-runs.png){ loading=lazy }
+
+See [Regression gates](regression-gates.md#configure-policies-in-the-web-application) for policy editing and evaluation.
 
 ## Preserve comparisons
 

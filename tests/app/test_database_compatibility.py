@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import duckdb
 import pandas as pd
@@ -90,8 +91,12 @@ def test_default_database_falls_back_to_repository_example(
     example_database.touch()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("qa_tool.webapp.app.EXAMPLE_DATABASE", example_database)
+    new_example = tmp_path / "examples" / "runs-new.duckdb"
+    monkeypatch.setattr("qa_tool.webapp.app.NEW_EXAMPLE_DATABASE", new_example)
 
     assert resolve_database_path("runs.duckdb") == example_database
+    new_example.touch()
+    assert resolve_database_path("runs.duckdb") == new_example
     live_database = tmp_path / "runs.duckdb"
     live_database.touch()
     assert resolve_database_path("runs.duckdb") == Path("runs.duckdb")
@@ -295,6 +300,10 @@ def test_saved_comparison_remains_available_without_database(
         "compare_run",
         "pie_charts",
         "run_detail",
+        "regression_policies",
+        "outliers",
+        "whats_new",
+        "trends",
     ],
 )
 def test_analysis_views_render_without_exceptions(
@@ -317,3 +326,56 @@ def test_analysis_views_render_without_exceptions(
 
     assert not app.exception
     assert app.query_params["view"] == [view]
+
+
+def test_run_detail_uid_link_resolves_older_run_beyond_row_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outlier links use a bound exact UID query rather than the most-recent row window."""
+    database = tmp_path / "runs.duckdb"
+    create_analysis_database(database)
+    settings = write_settings(tmp_path, database)
+    settings.write_text(settings.read_text().replace("[database]", "[database]\nmax_query_rows = 1"))
+    app = run_app(monkeypatch, settings)
+    app.query_params["view"] = "run_detail"
+    app.query_params["run"] = "a"
+    app.run(timeout=10)
+    assert not app.exception
+    assert app.text_input[0].value == "a"
+    details = next(item.value for item in app.dataframe if "field" in item.value.columns)
+    assert details[details.field == "uid"].iloc[0]["value"] == "a"
+    assert count_runs(str(database), "device", "release", filters=RunFilters(uid="a' OR 1=1 --")) == 0
+    assert count_runs(str(database), "device", "release", filters=RunFilters(uid="a")) == 1
+
+
+@pytest.mark.parametrize("source_view", ["models", "versions"])
+def test_analysis_outlier_links_select_cohort_and_allow_changing_it(
+    source_view: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Analysis links preserve model/version context without pinning later peer selections."""
+    database = tmp_path / "runs.duckdb"
+    create_analysis_database(database)
+    settings = write_settings(tmp_path, database)
+    app = run_app(monkeypatch, settings)
+    app.query_params["view"] = source_view
+    app.run(timeout=15)
+    assert not app.exception
+    link = next(item for item in app.get("link_button") if item.label == "Inspect outliers / box plots")
+    query = parse_qs(urlparse(link.proto.url).query)
+    assert query["view"] == ["outliers"]
+    assert query["model"] == ["co2"]
+    assert query["version"] == ["v1.0"]
+    target = AppTest.from_file(APP_PATH)
+    for key, values in query.items():
+        target.query_params[key] = values[0]
+    target.run(timeout=15)
+    assert not target.exception
+    assert target.selectbox(key="outlier_model").value == "co2"
+    assert target.selectbox(key="outlier_version").value == "v1.0"
+    target.selectbox(key="outlier_model").select("h2").run(timeout=15)
+    assert not target.exception
+    assert target.query_params["model"] == ["h2"]
+    assert target.selectbox(key="outlier_model").value == "h2"

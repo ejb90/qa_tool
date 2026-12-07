@@ -17,6 +17,8 @@ QA Tool is a small system for collecting, browsing, comparing, and exporting qua
 | Install optional PNG or documentation support | [Installation](installation.md) |
 | Choose plot and export formats | [Plots and exports](plotting.md) |
 | Preserve, verify, or recover a comparison | [Comparison archives](comparison-archives.md) |
+| See recent run data, compute usage, memory, users, and platforms over time | [Activity and trends](activity.md) |
+| Find individual runs unusual in a metric within the same model/version | [Outlier runs](outliers.md) |
 | Fail CI when metrics exceed a versioned tolerance policy | [Regression gates](regression-gates.md) |
 
 ## Key ideas

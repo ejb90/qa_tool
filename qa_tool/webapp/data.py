@@ -74,6 +74,8 @@ class RunFilters:
     versions: tuple[str, ...] = ()
     start_date: date | None = None
     end_date: date | None = None
+    # Exact Run Detail links resolve independently of shared cohort filters.
+    uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,8 @@ def _where_sql(
 ) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     parameters: list[Any] = []
+    if filters is not None and filters.uid is not None:
+        return ' WHERE CAST("uid" AS VARCHAR) = ?', [filters.uid]
     if filters is not None:
         for values, source in ((filters.models, model_column), (filters.versions, version_column)):
             if values:
@@ -433,6 +437,10 @@ def load_run_summary(
 
 def clear_database_caches() -> None:
     """Clear only cached database rows and stored summaries."""
+    from qa_tool.webapp.activity import load_recent_activity, load_trend_activity
+
+    load_recent_activity.clear()
+    load_trend_activity.clear()
     load_runs.clear()
     load_run_summary.clear()
     load_run_schema.clear()

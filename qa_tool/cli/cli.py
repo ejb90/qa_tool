@@ -472,7 +472,19 @@ def ingest(
     force: bool,
     clobber: bool,
 ) -> None:
-    """Append metadata from an artifact directory or tar archive to DuckDB."""
+    """Append metadata from an artifact directory or tar archive to DuckDB.
+
+    For compute/user/platform Trends, include optional metadata keys:
+    wallclock (elapsed seconds), procs (total positive integer process count),
+    user (run submitter), platform (execution environment), and memory_hwm
+    (a consistent memory unit). Compute usage requires BOTH procs and wallclock;
+    allocated process-hours = procs * wallclock / 3600. Missing values are not zero.
+
+    Keep date as the run timestamp for What's New and Trends. These fields are
+    optional for ingestion. Preserve them in include/exclude settings; declare
+    procs as BIGINT, wallclock/memory_hwm as DOUBLE, and user/platform as VARCHAR.
+    Existing column names and wallclock units can be mapped in dashboard [trends].
+    """
     ingestion_settings = load_ingest_settings(settings)
     if database is not None:
         ingestion_settings["database"]["path"] = str(database)

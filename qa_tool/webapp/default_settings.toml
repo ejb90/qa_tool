@@ -91,6 +91,8 @@ metrics = []
 aggregations = []
 
 [tabs]
+whats_new = true
+trends = true
 all_runs = true
 versions = true
 models = true
@@ -100,6 +102,8 @@ compare_run = true
 pie_charts = true
 run_detail = true
 saved_comparisons = true
+regression_policies = true
+outliers = true
 
 [plots]
 height = 520
@@ -113,3 +117,29 @@ search_paths = ["qa_tool_archive"]
 # Unspecified metrics keep the current auto-scale behaviour.
 # density = 0.1
 # velocity = 0.05
+
+[policies]
+# Shared, immutable TOML revisions; the service needs write access.
+save_path = "qa_tool_policies"
+
+[whats_new]
+# Rolling window based on run timestamps (date), not ingestion time.
+days = 7
+threshold = 3.5
+minimum_samples = 5
+# Empty means every numeric parameter. Any one can flag a run.
+metrics = []
+include_modified = false
+
+[trends]
+days = 90
+period = "day"
+breakdown = "overall" # overall, platform, or user
+processes_column = "procs"
+wallclock_column = "wallclock"
+wallclock_seconds_per_unit = 1.0
+memory_column = "memory_hwm"
+memory_unit = "source units"
+user_column = "user"
+platform_column = "platform"
+top_users = 10

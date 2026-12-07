@@ -13,6 +13,7 @@ import streamlit as st
 from qa_tool.webapp.compare import build_collection_comparison, build_collection_metric_deltas
 from qa_tool.webapp.data import dataframe_to_csv
 from qa_tool.webapp.exports import export_name, show_comparison_archive_controls
+from qa_tool.webapp.heatmaps import show_comparison_heatmap
 from qa_tool.webapp.styling import select_comparison_color_scheme, styled_comparison_table
 from qa_tool.webapp.views.common import show_comparison_cdf_plot
 
@@ -233,6 +234,8 @@ def show_collection_comparison_result(
     metrics: list[str],
     plot_height: int,
     key_prefix: str,
+    *,
+    complete_selection: bool = True,
 ) -> None:
     """Handle show collection comparison result."""
     if base_runs.empty or test_runs.empty:
@@ -246,8 +249,12 @@ def show_collection_comparison_result(
         test_label=test_label,
         metrics=metrics,
     )
+
     if comparison.empty:
         st.info("No models are present in both selected collections.")
+        show_comparison_heatmap(
+            base_runs, test_runs, settings, f"{key_prefix}_heatmap", complete_selection=complete_selection
+        )
         return
 
     count_columns = st.columns(2)
@@ -327,12 +334,18 @@ def show_collection_comparison_result(
         key=f"{key_prefix}_archive",
     )
 
+    show_comparison_heatmap(
+        base_runs, test_runs, settings, f"{key_prefix}_heatmap", complete_selection=complete_selection
+    )
+
 
 def show_compare_collection(
     filtered: pd.DataFrame,
     settings: dict[str, Any],
     metrics: list[str],
     plot_height: int,
+    *,
+    complete_selection: bool = True,
 ) -> None:
     """Handle show compare collection."""
     if filtered.empty:
@@ -395,4 +408,5 @@ def show_compare_collection(
         metrics=metrics,
         plot_height=plot_height,
         key_prefix="compare_collection",
+        complete_selection=complete_selection,
     )

@@ -88,6 +88,82 @@ The analysis interfaces expect these conventional fields:
 
 Any other numeric column is eligible for tables, summaries, and plots.
 
+## Metadata for compute, user, and platform trends
+
+To enable **Trends**, include these optional top-level keys in each run's
+`metadata.json`. They are not inferred from scheduler logs, dashboard logins,
+or the service account.
+
+| Key | Type and meaning | Used for |
+| --- | --- | --- |
+| `date` | Run timestamp, preferably ISO 8601 with a UTC offset. | What's New and Trends time windows. |
+| `procs` | Positive integer: total process count allocated to the run. | Compute usage, together with wallclock. |
+| `wallclock` | Finite, non-negative elapsed time in **seconds**. Convert `HH:MM:SS` before ingestion. | Compute usage, together with process count. |
+| `memory_hwm` | Finite, non-negative reported memory high-water mark in one consistent unit. | Mean and peak memory HWM over time. |
+| `user` | Run submitter or owner as a string. | Active users and main users by run count. |
+| `platform` | Execution environment, cluster, or hardware platform as a string. | Platform activity and compute summaries. |
+
+For example:
+
+```json
+{
+  "uid": "job-123",
+  "model": "h2",
+  "version": "v2.0.0",
+  "date": "2026-12-07T12:00:00Z",
+  "procs": 32,
+  "wallclock": 1800.0,
+  "memory_hwm": 4096.0,
+  "user": "alice",
+  "platform": "cluster-a",
+  "error": 0.003
+}
+```
+
+This run contributes `32 * 1800 / 3600 = 16` allocated process-hours. Both
+`procs` and `wallclock` must be present and valid in the **same run**. This is
+allocated compute usage, not a measurement of CPU utilization. Missing inputs
+are excluded from compute totals and reported through coverage counts; they
+are not treated as zero usage. Other activity charts still work without them.
+
+Set consistent storage types in ingestion settings when producing these fields:
+
+```toml
+[input.types]
+procs = "BIGINT"
+wallclock = "DOUBLE"
+memory_hwm = "DOUBLE"
+user = "VARCHAR"
+platform = "VARCHAR"
+```
+
+These fields remain optional for ordinary ingestion. If using `[input].include`,
+include the fields needed for your charts; do not remove them with `exclude`.
+Keep their types and units consistent across producers. State whether the
+reported memory HWM is per-process or per-job and use the same meaning across
+runs; the dashboard does not multiply memory by process count.
+
+Existing metadata names can be mapped in **dashboard** settings without
+rewriting stored data:
+
+```toml
+[trends]
+processes_column = "total_procs"
+wallclock_column = "elapsed_seconds"
+wallclock_seconds_per_unit = 1.0
+memory_column = "memory_hwm"
+memory_unit = "MiB"
+user_column = "submitter"
+platform_column = "cluster"
+```
+
+The defaults are `procs`, `wallclock`, `memory_hwm`, `user`, and `platform`.
+If wallclock values are stored in hours, set `wallclock_seconds_per_unit = 3600.0`.
+`memory_unit` labels the reported values; it does not convert them. `user`
+identifies the run owner supplied by the producer, not the web user or the
+operating-system account running QA Tool. See [Activity tabs](activity.md).
+The same field guidance is available with `qa-tool ingest --help`.
+
 ## Configure ingestion
 
 Create an `ingest.toml` override when metadata keys need selecting or renaming:

@@ -12,6 +12,7 @@ from packaging.version import Version
 from qa_tool.webapp.compare import build_collection_metric_deltas, build_version_comparison
 from qa_tool.webapp.data import dataframe_to_csv
 from qa_tool.webapp.exports import export_name, show_comparison_archive_controls
+from qa_tool.webapp.heatmaps import show_comparison_heatmap
 from qa_tool.webapp.styling import select_comparison_color_scheme, styled_comparison_table
 from qa_tool.webapp.views.common import show_comparison_cdf_plot
 
@@ -21,6 +22,8 @@ def show_version_comparison(
     settings: dict[str, Any],
     metrics: list[str],
     plot_height: int,
+    *,
+    complete_selection: bool = True,
 ) -> None:
     """Handle show version comparison."""
     if filtered.empty:
@@ -56,8 +59,12 @@ def show_version_comparison(
         new_version=new_version,
         metrics=metrics,
     )
+
     if comparison.empty:
         st.info("No models are present in both selected versions.")
+        show_comparison_heatmap(
+            base_runs, test_runs, settings, "versions_heatmap", complete_selection=complete_selection
+        )
         return
 
     color_scheme = select_comparison_color_scheme("compare_versions_color_scheme")
@@ -128,3 +135,5 @@ def show_version_comparison(
         metrics=metrics,
         key="compare_versions_archive",
     )
+
+    show_comparison_heatmap(base_runs, test_runs, settings, "versions_heatmap", complete_selection=complete_selection)

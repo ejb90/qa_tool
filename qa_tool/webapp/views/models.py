@@ -11,7 +11,9 @@ from packaging.version import Version
 
 from qa_tool.core.queries import aggregate_runs
 from qa_tool.webapp.exports import show_export_download
+from qa_tool.webapp.heatmaps import show_model_evidence
 from qa_tool.webapp.summaries import modified_filtered_runs, show_tab_summary
+from qa_tool.webapp.views.outliers import show_outlier_link
 
 
 def show_models_tab(
@@ -19,9 +21,15 @@ def show_models_tab(
     settings: dict[str, Any],
     metrics: list[str],
     plot_height: int,
+    *,
+    evidence_metrics: list[str] | None = None,
+    complete_selection: bool = True,
 ) -> None:
     """Handle show models tab."""
     tab_filtered = modified_filtered_runs(filtered, "models")
+    show_model_evidence(
+        tab_filtered, settings, evidence_metrics or metrics, "models_evidence", complete_selection=complete_selection
+    )
     show_tab_summary(tab_filtered, settings, "models", metrics)
     show_model_tables(tab_filtered, metrics, plot_height)
 
@@ -102,4 +110,5 @@ def show_model_version_plot(
         yaxis_title=selected_metric,
     )
     st.plotly_chart(fig, use_container_width=True)
+    show_outlier_link(model_data, model=str(selected_model), key="models_outliers")
     return {f"plot_model_{selected_model}_{selected_metric}": plot_data}

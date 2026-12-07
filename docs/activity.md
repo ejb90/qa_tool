@@ -1,0 +1,107 @@
+# Activity and trends
+
+Both tabs use the stored **run timestamp** (`date`), not ingestion time.
+Windows end at the current UTC minute; future timestamps are excluded.
+Timestamps without an offset are interpreted as UTC. These overview tabs have
+their own TOML time windows and do not use the other tabs' sidebar date filters.
+Refresh database clears their cached data as well as the ordinary run caches.
+
+## What's New
+
+```toml
+[whats_new]
+days = 7
+threshold = 3.5
+minimum_samples = 5
+metrics = []
+include_modified = false
+```
+
+`days` must be a positive integer. The tab shows exact recent-run, model, and
+version counts, a daily run chart, model/version coverage, and recent unusual
+runs. The metadata `date` controls membership in this window, including runs
+ingested later with older timestamps.
+
+An empty `metrics` list screens all numeric parameters. To select specific
+ones, use e.g. `metrics = ["error", "wallclock", "memory_hwm"]`. A run is a
+candidate if **any one** selected parameter is flagged. The overview uses the
+same median/MAD screening as [Outlier Runs](outliers.md). Only recent runs are
+reported as candidates, but their baselines include complete historical peers
+of the same model and version through the window's end. Modified runs are
+excluded from screening by default but still contribute to the recent-data
+counts. Zero-spread review candidates and runs without standardized scores
+are reported separately; they are not automatically judged normal.
+
+Detailed rows are bounded by `[database].max_query_rows`. Summary counts are
+exact. If the recent rows or their historical peer pool exceed that bound,
+the outlier overview is explicitly unavailable rather than scoring a truncated
+baseline. Links still open an individual model/version in Outlier Runs or an
+exact UID in Run Detail. The tab displays up to 100 candidates, 200 recent
+runs, and 500 recent cohorts; downloads contain the bounded recent selection
+and complete recent screening results when available.
+
+## Trends
+
+```toml
+[trends]
+days = 90
+period = "day"  # day, week, or month; also selectable in the page
+processes_column = "procs"
+wallclock_column = "wallclock"
+wallclock_seconds_per_unit = 1.0
+memory_column = "memory_hwm"
+memory_unit = "MiB"
+user_column = "user"
+platform_column = "platform"
+top_users = 10
+```
+
+The tab aggregates **all** matching rows in DuckDB, independent of the
+detailed analytical row limit. It plots run counts, distinct active models
+and known users per period, process-hours, mean and peak reported memory HWM,
+main users, and platform activity. Model counts describe models active in
+each period, not cumulative model growth. User/platform tables include run
+counts and process-hours where available; the displayed top groups are ranked
+by run count. CSV downloads expose period, top-user, and top-platform data.
+Periods without runs are shown as zero activity. Periods with runs but no
+valid compute measurements retain unknown compute values. Partial weeks/months
+at the window's edges contain only runs inside the window.
+
+Compute requires a finite positive integer process count and finite
+non-negative wallclock in the same run:
+
+```text
+allocated process-hours = procs * wallclock * wallclock_seconds_per_unit / 3600
+```
+
+This describes allocation, not actual CPU utilization or measured CPU time.
+Missing or invalid pairs contribute no compute observation, and coverage
+counts make that exclusion visible. A bucket with no valid pairs has unknown
+compute usage, not zero. Memory is summarized only from finite non-negative
+values. Units are taken from the data and labelled with `memory_unit`; the
+label does not rescale values or infer per-process/job semantics.
+
+Missing columns disable their own charts with an explanation while ordinary
+activity counts remain available. Blank or missing users/platforms appear as
+`(unknown)` in group tables; unknown users are excluded from distinct-user
+counts. No user identity is inferred from the service account. Supply the
+optional [trend metadata fields during ingestion](ingestion.md#metadata-for-compute-user-and-platform-trends).
+
+Set `[tabs].whats_new = false` or `[tabs].trends = false` to hide either tab.
+
+### Break down trends by platform or user
+
+Choose **Break down by: Overall, Platform, or User**. Platform/user modes show
+separate time series for a selectable activity metric and mean or peak memory
+HWM, plus stacked process-hour bars. The controls appear when the corresponding
+metadata column is available. The overall summary cards retain whole-window
+totals. Set `[trends].breakdown = "platform"` or `"user"` for a different default.
+
+The top `[trends].top_users` groups by run count are shown individually; every
+remaining group is pooled into **Other (remaining groups)** and contributes to
+the charts and breakdown CSV. Missing attribution appears as `(unknown)`.
+Run counts and compute usage reconcile with the overall totals; distinct-model
+and distinct-user counts across groups need not sum to the overall distinct
+count. Memory lines describe each group's own observations. Empty periods and
+missing measurements retain the same zero-versus-unknown distinction as the
+overall view.

@@ -151,3 +151,24 @@ The ingestion file controls the destination tables, selected JSON keys, renames,
 !!! warning "Two settings formats"
 
     Dashboard/CLI settings and ingestion settings have different schemas. Keep them in separate files unless the combined file contains every section required by both loaders.
+
+### Regression policies
+
+`[policies].save_path` is the shared directory for named, immutable TOML
+policy revisions. It defaults to `qa_tool_policies` relative to the service
+working directory. Give the service write access and use persistent storage
+when running in a container. Policies are shared by all dashboard users.
+Set `[tabs].regression_policies = false` to hide the editor. See
+[Web policy configuration](regression-gates.md#configure-policies-in-the-web-application)
+for per-parameter controls, preview, downloads, and preserved evidence.
+
+### What's New and Trends
+
+`[whats_new].days` (default 7) selects recent **run timestamps**, with
+`threshold`, `minimum_samples`, `metrics`, and `include_modified` controlling
+its outlier overview. Historical peers are retained when scoring recent runs.
+`[trends].days` (default 90) and `period` select the activity window and buckets;
+its column mappings and units enable compute, memory, user, and platform charts.
+See [Activity and trends](activity.md) for complete TOML examples and
+[ingestion metadata](ingestion.md#metadata-for-compute-user-and-platform-trends)
+for the optional `wallclock`, `procs`, `memory_hwm`, `user`, and `platform` keys.

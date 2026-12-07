@@ -1,0 +1,6 @@
+[database]
+path = "examples/runs-new.duckdb"
+
+[trends]
+memory_unit = "MiB"
+breakdown = "platform"

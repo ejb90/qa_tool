@@ -5,6 +5,58 @@ policy. Every invocation emits standard JUnit XML, preserves the selected run
 rows and evaluated policy in a comparison snapshot, and returns an exit code
 that distinguishes a regression from an invalid invocation.
 
+## Configure policies in the web application
+
+Open **Regression Policies** (or `?view=regression_policies`). Every numeric
+parameter has its own row: enable **Check**, select `increase`, `decrease`,
+or `either`, and enter an absolute tolerance, percentage tolerance, or both.
+Blank tolerances are disabled; a zero tolerance permits no change in the
+selected direction. At least one parameter and one tolerance per enabled
+parameter are required. The editor uses the same validation and evaluation
+rules as the CLI.
+
+Download the validated policy as TOML for use in CI, or enter a policy name
+and choose **Save policy revision**. **Load policy revision** reloads a saved
+policy for further editing. Each save creates a new immutable revision;
+it never overwrites an earlier policy. Saved rules for parameters absent
+from the current database remain visible and must be disabled before preview.
+
+Under **Preview regression results**, choose two versions or build two
+collections using a metadata parameter and the existing collection filters.
+The preview updates automatically and shows pass/fail cases, means, changes,
+and effective allowances. Shared model, version, and date filters apply.
+The editor includes every numeric parameter independently of the sidebar's
+Table metrics selection. If the filtered data exceeds the analytical row
+limit, narrow the filters before evaluating; partial selections are blocked.
+Non-finite means and selections without common models cannot be evaluated.
+
+Download results as standard JUnit XML, or choose **Preserve evaluated
+comparison** to save the selected runs, calculated comparison, exact evaluated
+TOML, JUnit XML, HTML report, and checksums in a comparison snapshot. The saved
+snapshot can be downloaded as ZIP or opened in **Saved Comparisons**, which
+shows gate status and provides the evaluated policy and JUnit downloads.
+Later policy edits do not change this evidence. Previews alone do not create
+snapshots; preserve any evaluation you need to retain.
+
+Administrators configure the shared policy directory in dashboard settings:
+
+```toml
+[policies]
+save_path = "/shared/qa/policies"
+
+[tabs]
+regression_policies = true
+```
+
+The default directory is `qa_tool_policies` relative to the service working
+directory. The service needs write access to save revisions. All dashboard
+users share these policies under the existing trust model; there are no
+per-user policy permissions. Use persistent, backed-up storage and mount this
+directory into containers separately from the read-only artifact store.
+Read-only deployments can still preview and download policies, but saving
+requires a writable policy directory. Comparison evidence uses the separately
+configured `[archive].save_path` and `[archive].search_paths`.
+
 ## Policy file
 
 Policies use TOML and require schema version 1:
@@ -157,3 +209,43 @@ checksums. The manifest records the aggregate status and failed cases, while
 the HTML report shows the same gate summary. Use `qa-tool archive verify` to
 verify the complete snapshot.
 
+
+## Regression heatmaps
+
+**Compare Versions** and **Compare Collection** offer a shared policy revision
+selector above their regression heatmaps. **Regression Policies** previews the
+currently edited policy as a heatmap. Rows are models; columns are policy
+parameters. A cell's colour uses directional regression change divided by the
+effective allowed change, so parameters with different units can be compared.
+The exact 1x boundary passes; exceeding it fails. Colours saturate at 2x, while
+hover details retain the exact means, allowed change, and regression change.
+Zero tolerances are handled explicitly. Labels show PASS, FAIL, or Unknown;
+missing models follow the policy's unmatched-model rule. Unavailable or
+non-finite parameter means appear grey rather than as passes. A heatmap may
+show evaluable cells even when missing data prevents a complete gate result.
+Narrow the shared filters when the analytical row limit is exceeded.
+
+## Model coverage and stability across versions
+
+On **Models** or **Versions**, expand **Model coverage and stability**:
+
+- **Coverage** shows model-by-version run counts or finite observation counts
+  for a selected numeric parameter. Missing combinations show zero.
+- **Policy stability** compares every displayed version to a fixed reference
+  version using a selected saved policy. Each model/version cell shows the
+  fraction of policy parameters passing, with rule counts in the cell.
+- Set a minimum valid run count (default three) for every parameter on both
+  sides. A cell stays grey if any parameter lacks sufficient evidence or
+  cannot be evaluated. Reference cells are marked explicitly.
+
+Choose up to 50 versions to display (the latest 20 by semantic version order
+are selected initially), and download the underlying heatmap data as CSV.
+Shared filters apply, and these views require the complete filtered selection.
+The reference is fixed rather than rolling: a sequence of small degradations
+cannot hide by being compared only with the immediately preceding release.
+
+This is evidence of stability against the chosen policy and reference, not a
+measure of overall model correctness or statistical confidence. The score is
+an equally weighted fraction of configured rules, not a failure probability.
+Review coverage and run distributions alongside it; changing the policy,
+reference, filters, or minimum sample count changes the interpretation.
