@@ -11,7 +11,10 @@ WORKDIR /app
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp
 
 # Install locked runtime dependencies before copying the source, so this layer
 # remains cached while application code changes.
@@ -21,7 +24,14 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY . .
 RUN uv sync --locked --no-dev
 
+# The dashboard never needs to write to the image or to the database/artifact
+# mount. A separate writable mount can be provided for comparison snapshots.
+USER 10001:10001
+
 EXPOSE 8501
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).read()"]
 
 CMD ["qa-tool", "serve", "--", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
 

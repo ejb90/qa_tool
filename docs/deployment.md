@@ -5,6 +5,59 @@ while new runs are added every few minutes. It assumes the authoritative data
 is kept in object storage and that each new run creates one new row in the
 DuckDB database and an associated artifact directory.
 
+## What gets deployed
+
+The Docker image contains the QA Tool application, Python, and its locked
+runtime dependencies. Harbor stores that image. It does **not** contain the
+runs database or run artifacts.
+
+Docker Swarm downloads the image from Harbor, starts `qa-tool serve` in a
+container, mounts the shared filesystem into that container, and makes the
+Streamlit port available only to the authenticated reverse proxy:
+
+```text
+source repository --docker build--> application image --push--> Harbor
+                                                               |
+                                                               v
+browser --HTTPS--> LDAP proxy --private network--> Swarm service
+                                                 |--read-only mount--> database + artifacts
+                                                 `--write mount------> comparison archive
+```
+
+The container is disposable: Swarm can replace it without losing data. The
+database, artifacts, and persistent comparison snapshots live outside the
+container on shared storage.
+
+## Before the first deployment
+
+The platform team needs to choose:
+
+- the Harbor repository and immutable image tag;
+- the shared-filesystem path visible on a Swarm node;
+- the node label used to place the service near that storage;
+- the published port or existing HTTPS ingress route; and
+- an ACL or ownership rule that lets UID/GID `10001` write only to the
+  comparison archive.
+
+The checked-in example uses `/srv/qa-tool`, port `8501`, and the node label
+`qa_data=true`. A minimal host layout is:
+
+```text
+/srv/qa-tool/
+├── current -> releases/initial
+├── releases/
+│   └── initial/
+│       ├── runs.duckdb
+│       └── store/
+└── comparisons/
+```
+
+Create the directories and `current` link using the organisation's normal
+shared-storage provisioning process. Both bind-mount source paths must exist
+before Swarm starts the service. On NFS or another centrally managed
+filesystem, prefer its ACL mechanism over changing ownership from a Swarm
+node.
+
 ## Roles
 
 | Role | Responsibility | Write access |
@@ -97,11 +150,128 @@ path = "/data/current/runs.duckdb"
 artifact_root = "/data/current/store"
 ```
 
+If the shared directory is not yet using immutable releases and a `current`
+pointer, the simpler `/data/runs.duckdb` and `/data/store` paths also work.
+That layout is easier to start with, but the publisher must still avoid
+modifying or replacing DuckDB while the dashboard has it open.
+
 Provide that TOML file to the service using a Docker Swarm config and set
 `QA_TOOL_SETTINGS` to its in-container path. Keep the service at one replica
 unless the data-storage and refresh design has been tested for multiple
 readers. The ingestion job is separate and has its own read-write working
 area; it must never write through the dashboard's read-only mount.
+
+The repository's `swarm-compose.yml` and `deploy/qa-tool.toml` implement this
+arrangement. Before deployment, the platform team must change the Harbor image
+name and, if necessary, the bind-mount source paths. On the labelled node,
+both `/srv/qa-tool` and `/srv/qa-tool/comparisons` must already exist; the
+container runs as UID/GID `10001`, which needs write permission only on the
+comparison directory.
+
+## Build and publish the image
+
+Build the application image at a release tag, push it to Harbor, and deploy
+that immutable tag from a Swarm manager:
+
+```bash
+docker build -t harbor.example.com/qa/qa-tool:0.7.1 .
+docker push harbor.example.com/qa/qa-tool:0.7.1
+docker stack deploy --with-registry-auth -c swarm-compose.yml qa-tool
+```
+
+If the build environment cannot pull from GHCR, pass the organization's mirror
+of the Astral `uv` image using `--build-arg BASE_IMAGE=...`. The final QA Tool
+image is the only application image that needs to be stored in Harbor.
+
+The checked-in stack does not publish port `8501` on the Swarm routing mesh.
+It attaches the service to the external `qa-tool-private` overlay network so
+the organization's LDAP-authenticated HTTPS reverse proxy can reach it without
+creating a public bypass. QA Tool does not implement LDAP authentication itself.
+
+For a role-by-role checklist with the exact handoff and commands, use the
+[production handoff](sysadmin-handoff.md).
+
+## First deployment runbook
+
+1. Replace `harbor.example.com/qa/qa-tool:0.7.1` in `swarm-compose.yml` with the
+   real Harbor repository and release tag.
+2. Change the bind-mount source paths if the shared filesystem is not mounted
+   at `/srv/qa-tool` on the selected node.
+3. Change `deploy/qa-tool.toml` if the database and artifact directories do not
+   use the `current/runs.duckdb` and `current/store` layout.
+4. From a Swarm manager, label the node that can see the storage and create the
+   private proxy network:
+
+   ```bash
+   docker node update --label-add qa_data=true <node-name>
+   docker network create --driver overlay --attachable qa-tool-private
+   ```
+
+5. Log in to Harbor, build and push the image, then deploy the stack:
+
+   ```bash
+   docker login harbor.example.com
+   docker build -t harbor.example.com/qa/qa-tool:0.7.1 .
+   docker push harbor.example.com/qa/qa-tool:0.7.1
+   docker stack deploy --with-registry-auth -c swarm-compose.yml qa-tool
+   ```
+
+6. Check that Swarm created one healthy task:
+
+   ```bash
+   docker stack services qa-tool
+   docker service ps qa-tool_qa-tool --no-trunc
+   docker service logs qa-tool_qa-tool
+   ```
+
+   Open the HTTPS address configured by the platform team through its LDAP
+   proxy. Direct access to `http://<swarm-node>:8501` must fail.
+
+## Using the deployed dashboard
+
+The web dashboard is read-only with respect to DuckDB and the run artifacts.
+Users can filter runs, inspect supported artifact files, generate plots,
+compare runs or collections, and download results. If the comparison mount is
+enabled, **Preserve this comparison** writes an immutable snapshot under
+`/srv/qa-tool/comparisons`; it does not modify the runs database.
+
+After a new data snapshot is promoted, use **Refresh database** in the
+dashboard for an immediate reload. Otherwise, a normal interaction sees the
+new filesystem identity automatically, with the configured cache TTL acting
+as a fallback.
+
+## Updating or removing the service
+
+For an application update, build and push a new immutable tag, change the image
+in `swarm-compose.yml`, and run the same `docker stack deploy` command. Swarm
+health-checks the replacement task and the stack is configured to roll back a
+failed update. An operator can also request a rollback explicitly:
+
+```bash
+docker service rollback qa-tool_qa-tool
+```
+
+Remove the running service without deleting shared data using:
+
+```bash
+docker stack rm qa-tool
+```
+
+Removing a stack removes its containers and Swarm networking, not the Harbor
+image or the database, artifact, and comparison directories on shared storage.
+
+## Artifact paths written by local ingestion
+
+The database's `artifact` values must resolve beneath the configured
+`artifact_root` inside the container. For portable local ingestion, store paths
+relative to the artifact root (for example `run-001`) or use the run UID as the
+artifact directory name. Avoid recording workstation-only absolute paths such
+as `/Users/name/...`, because the Swarm container cannot resolve them.
+
+The CLI can remain a local `uv` workflow. Point it at a writable staging
+database, publish a complete database-and-artifact snapshot, and let the
+dashboard consume only the read-only promoted snapshot. Do not ingest directly
+into the database currently opened by the dashboard.
 
 ## Operations
 

@@ -1,0 +1,10 @@
+[database]
+# For a non-versioned shared directory, use /data/runs.duckdb and /data/store.
+path = "/data/current/runs.duckdb"
+artifact_root = "/data/current/store"
+cache_ttl_seconds = 60
+max_query_rows = 50000
+
+[archive]
+save_path = "/archive"
+search_paths = ["/archive"]

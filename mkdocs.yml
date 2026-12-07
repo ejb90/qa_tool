@@ -56,6 +56,7 @@ nav:
       - Outlier runs: outliers.md
       - Activity and trends: activity.md
       - Deployment: deployment.md
+      - Production handoff: sysadmin-handoff.md
   - Python API:
       - Overview: api/index.md
       - Core library: api/core.md

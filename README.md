@@ -86,6 +86,18 @@ qa-tool compare runs run-001 run-002
 qa-tool archive list
 ```
 
+## Docker Swarm
+
+The repository includes a Harbor-ready `Dockerfile`, a `swarm-compose.yml`
+stack definition, and a deploy-time settings file. The image contains the
+application only; Swarm mounts the DuckDB database and artifact store from a
+shared filesystem at runtime. See the
+[deployment guide](https://ejb90.github.io/qa_tool/deployment/) for
+the storage layout, build and push commands, first-deployment runbook, health
+checks, upgrades, and the safe local-ingestion workflow. The checked-in stack
+does not publish an unauthenticated application port; production access goes
+through an LDAP-authenticated reverse proxy on a private Swarm network.
+
 ## Documentation
 
 - [Getting started](https://ejb90.github.io/qa_tool/getting-started/)
