@@ -211,12 +211,7 @@ def main(settings_path: str | Path | None = None) -> None:
     cache_generation = database_cache_generation(cache_ttl_seconds)
 
     if active_key == "overview":
-        stored_summary = load_run_summary(str(db_path), revision, cache_generation)
         with active_tab:
-            if stored_summary is not None:
-                show_stored_summary(stored_summary)
-            else:
-                st.warning("No saved summary is available yet.")
             show_navigation_cards(enabled_tab_labels, "main_tabs")
         return
 
@@ -294,6 +289,12 @@ def main(settings_path: str | Path | None = None) -> None:
 
     with active_tab:
         if active_key == "all_runs":
+            stored_summary = load_run_summary(str(db_path), revision, cache_generation)
+            if stored_summary is not None:
+                st.subheader("Database summary")
+                st.caption("Saved statistics for the whole database, independent of the current filters.")
+                show_stored_summary(stored_summary)
+            st.subheader("Filtered run summary")
             show_tab_summary(pd.DataFrame(), settings, "all_runs", metrics, statistics)
             show_all_runs(
                 str(db_path),

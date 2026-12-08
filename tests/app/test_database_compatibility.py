@@ -379,3 +379,17 @@ def test_analysis_outlier_links_select_cohort_and_allow_changing_it(
     assert not target.exception
     assert target.query_params["model"] == ["h2"]
     assert target.selectbox(key="outlier_model").value == "h2"
+
+
+def test_overview_statistics_move_to_all_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Overview stays navigational while All Runs retains every stored statistic."""
+    database_path = tmp_path / "runs.duckdb"
+    create_runs_database(database_path)
+    with duckdb.connect(str(database_path)) as database:
+        database.execute("CREATE TABLE run_summary AS SELECT 1 AS run_count, 1 AS model_count, 12.5 AS mean_runtime")
+    app = run_app(monkeypatch, write_settings(tmp_path, database_path))
+    assert not app.exception
+    assert not app.metric
+    app.button(key="overview_nav_all_runs").click().run(timeout=10)
+    assert not app.exception
+    assert {"Run Count", "Model Count", "Mean Runtime"} <= {metric.label for metric in app.metric}
