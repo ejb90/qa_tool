@@ -155,6 +155,7 @@ def show_trends(
 ) -> None:
     """Plot exact resource/activity aggregates even when detailed runs exceed the analytical window."""
     st.subheader("Trends")
+    summary = st.container()
     now = now if now is not None else pd.Timestamp.now(tz="UTC").floor("min")
     try:
         options = TrendOptions.from_mapping(settings.get("trends", {}))
@@ -182,18 +183,19 @@ def show_trends(
     except (OSError, ValueError, OverflowError) as error:
         st.error(f"Could not load trends: {error}")
         return
-    st.caption(
-        f"Past {options.days} days by run timestamp, ending {now.isoformat()}. "
-        "All matching database rows contribute; these aggregates do not use a truncated detailed-run window."
-    )
-    cards = st.columns(4)
-    for card, key, title in zip(
-        cards,
-        ["runs", "models", "versions", "active_users"],
-        ["Runs", "Models", "Versions", "Known users"],
-        strict=True,
-    ):
-        card.metric(title, int(data.summary[key]))
+    with summary:
+        st.caption(
+            f"Past {options.days} days by run timestamp, ending {now.isoformat()}. "
+            "All matching database rows contribute; these aggregates do not use a truncated detailed-run window."
+        )
+        cards = st.columns(4)
+        for card, key, title in zip(
+            cards,
+            ["runs", "models", "versions", "active_users"],
+            ["Runs", "Models", "Versions", "Known users"],
+            strict=True,
+        ):
+            card.metric(title, int(data.summary[key]))
     if not data.summary["runs"]:
         st.info("No runs have timestamps in this trend window.")
         return
