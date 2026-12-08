@@ -12,8 +12,6 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from qa_tool.webapp.sharing import shared_view
-
 # Streamlit executes an app file with its directory on sys.path. Add the
 # directory containing the qa_tool package too, so direct file execution works
 # both from a repository checkout and from an installed distribution.
@@ -40,6 +38,7 @@ from qa_tool.webapp.data import (  # noqa: E402
     select_run_filters,
 )
 from qa_tool.webapp.settings import load_settings  # noqa: E402
+from qa_tool.webapp.sharing import shared_view  # noqa: E402
 from qa_tool.webapp.summaries import (  # noqa: E402
     show_intro,
     show_navigation_cards,
