@@ -38,6 +38,10 @@ TAB_ICONS = {
 }
 
 TAB_DESCRIPTIONS = {
+    "whats_new": "Review recent data and unusual runs added to the database.",
+    "trends": "Track activity, compute usage, and memory over time.",
+    "regression_policies": "Set metric thresholds and save regression policies.",
+    "outliers": "Find unusual runs and inspect their metric distributions.",
     "all_runs": "Search, filter, and inspect every run.",
     "versions": "See how results change between versions.",
     "models": "Compare performance across models.",
@@ -57,21 +61,23 @@ def show_navigation_cards(
     """Show prominent overview links for the enabled analysis views."""
     st.markdown("### Explore the database")
     st.caption("Choose a view to jump straight into the analysis.")
-    columns = st.columns(3)
-    for index, (key, label) in enumerate(available_tabs):
-        with columns[index % len(columns)], st.container(border=True):
-            heading = f"{TAB_ICONS[key]} {label}" if key in TAB_ICONS else label
-            st.markdown(f"#### {heading}")
-            st.caption(TAB_DESCRIPTIONS.get(key, ""))
-            st.button(
-                f"Open {label}",
-                key=f"overview_nav_{key}",
-                use_container_width=True,
-                on_click=lambda selected_label=label: st.session_state.__setitem__(
-                    tab_state_key,
-                    selected_label,
-                ),
-            )
+    for start in range(0, len(available_tabs), 3):
+        columns = st.columns(3)
+        for column, (key, label) in zip(columns, available_tabs[start : start + 3], strict=False):
+            with column, st.container(border=True, height="stretch"):
+                with st.container(height="stretch"):
+                    heading = f"{TAB_ICONS[key]} {label}" if key in TAB_ICONS else label
+                    st.markdown(f"#### {heading}")
+                    st.caption(TAB_DESCRIPTIONS.get(key, f"Explore {label.lower()} in the run database."))
+                st.button(
+                    f"Open {label}",
+                    key=f"overview_nav_{key}",
+                    use_container_width=True,
+                    on_click=lambda selected_label=label: st.session_state.__setitem__(
+                        tab_state_key,
+                        selected_label,
+                    ),
+                )
 
 
 def show_intro(settings: dict[str, Any], db_path: Path) -> None:
