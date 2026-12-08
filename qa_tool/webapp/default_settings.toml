@@ -30,7 +30,7 @@ show_artifact_root = true
 
 [[intro.links]]
 label = "Manual"
-url = "https://github.com/ejb90/qa_tool#readme"
+url = "https://ejb90.github.io/qa_tool/"
 
 [[intro.links]]
 label = "Source"
