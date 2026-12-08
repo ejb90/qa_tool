@@ -211,14 +211,24 @@ def show_trends(
                 "active_users": "Known users",
             }[value],
         )
-        fig = px.line(
-            chart_data,
-            x="period",
-            y=activity_metric,
-            color=color,
-            markers=True,
-            title=f"{activity_metric.replace('_', ' ').title()} by {options.breakdown}",
-        )
+        if activity_metric == "runs":
+            fig = px.bar(
+                chart_data,
+                x="period",
+                y="runs",
+                color=color,
+                barmode="stack",
+                title=f"Runs per period by {options.breakdown}",
+            )
+        else:
+            fig = px.line(
+                chart_data,
+                x="period",
+                y=activity_metric,
+                color=color,
+                markers=True,
+                title=f"{activity_metric.replace('_', ' ').title()} by {options.breakdown}",
+            )
     else:
         fig = px.line(
             periods,
@@ -289,25 +299,50 @@ def show_trends(
         "Mean and peak use finite non-negative values in the configured source units; "
         "no per-process scaling is assumed."
     )
-    st.subheader("Main users")
-    if not data.available["user"]:
-        st.info(
-            f"User trends need `{options.user_column}` metadata. "
-            "Dashboard logins and the service account are not inferred."
-        )
-    else:
-        st.plotly_chart(
-            px.bar(data.users, x="username", y="runs", title=f"Top {options.top_users} users by run count"),
-            width="stretch",
-        )
-        st.dataframe(data.users, hide_index=True, width="stretch")
-        st.caption(f"{data.summary['unknown_user_runs']:,} runs have no user attribution and appear as (unknown).")
-    st.subheader("Platforms")
-    if not data.available["platform"]:
-        st.info(f"Platform trends need `{options.platform_column}` metadata.")
-    else:
-        st.plotly_chart(px.bar(data.platforms, x="platform", y="runs", title="Runs by platform"), width="stretch")
-        st.dataframe(data.platforms, hide_index=True, width="stretch")
+    st.subheader("User and platform share")
+    share_metrics = ["runs"]
+    if data.summary["compute_runs"] and data.summary["process_hours"] > 0:
+        share_metrics.append("process_hours")
+    share_metric = st.selectbox(
+        "Share measured by",
+        share_metrics,
+        format_func=lambda value: "Run count" if value == "runs" else "Allocated process-hours",
+        key="trend_share_metric",
+    )
+    st.caption(
+        "Shares cover the full selected timeframe. Top groups are ranked by run count; "
+        "remaining groups contribute to Other. Missing attribution appears as (unknown). "
+        "Process-hour shares include only runs with valid compute measurements."
+    )
+    for column, dimension, frame, label in zip(
+        st.columns(2),
+        ["user", "platform"],
+        [data.users, data.platforms],
+        ["username", "platform"],
+        strict=True,
+    ):
+        with column:
+            if not data.available[dimension]:
+                st.info(f"{dimension.title()} shares need `{getattr(options, dimension + '_column')}` metadata.")
+                continue
+            positive = frame[frame[share_metric].fillna(0) > 0]
+            if positive.empty:
+                st.info(f"No positive usage is available for {dimension} shares.")
+                continue
+            fig = px.pie(
+                positive,
+                names=label,
+                values=share_metric,
+                hole=0.45,
+                title=f"{dimension.title()} share of {'runs' if share_metric == 'runs' else 'allocated process-hours'}",
+            )
+            fig.update_traces(
+                textinfo="percent+label", hovertemplate="%{label}: %{value:,.3f} (%{percent})<extra></extra>"
+            )
+            st.plotly_chart(fig, width="stretch")
+            with st.expander(f"{dimension.title()} totals"):
+                st.dataframe(frame, hide_index=True, width="stretch")
+    st.caption(f"{data.summary['unknown_user_runs']:,} runs have no user attribution.")
     with st.expander("Trend data and column mappings"):
         st.dataframe(periods, hide_index=True, width="stretch")
         st.write(

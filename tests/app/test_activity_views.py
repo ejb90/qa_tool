@@ -1,5 +1,6 @@
 """Activity pages expose recent outliers and optional resource trends."""
 
+import json
 from pathlib import Path
 
 import duckdb
@@ -60,3 +61,14 @@ def test_activity_pages_show_single_metric_recent_outlier_and_compute(tmp_path: 
     assert any(
         '"name":"alice"' in item.proto.spec or '"name": "alice"' in item.proto.spec for item in app.get("plotly_chart")
     )
+
+    charts = [json.loads(item.proto.spec) for item in app.get("plotly_chart")]
+    pies = [chart for chart in charts if chart["data"][0]["type"] == "pie"]
+    assert len(pies) == 2
+    assert {tuple(chart["data"][0]["labels"]) for chart in pies} == {("alice",), ("cluster-a",)}
+    assert all(chart["data"][0]["hole"] == 0.45 for chart in pies)
+    stacked = [chart for chart in charts if chart.get("layout", {}).get("barmode") == "stack"]
+    assert len(stacked) == 2
+    app.selectbox(key="trend_share_metric").select("process_hours").run(timeout=15)
+    assert not app.exception
+    assert sum("share of allocated process-hours" in item.proto.spec for item in app.get("plotly_chart")) == 2

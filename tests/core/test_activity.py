@@ -174,3 +174,10 @@ def test_trend_breakdowns_preserve_totals_including_other_groups(breakdown: str)
         assert result.breakdowns.compute_runs.sum() == 3
         assert "Other (remaining groups)" in set(result.breakdowns.group)
         assert result.breakdowns[result.breakdowns.runs == 0].process_hours.eq(0).all()
+
+        for shares in (result.users, result.platforms):
+            assert shares.runs.sum() == 4
+            assert shares.process_hours.sum() == 14
+            assert shares.compute_runs.sum() == 3
+            assert "Other (remaining groups)" in set(shares.iloc[:, 0])
+            assert shares[shares.iloc[:, 0] == "Other (remaining groups)"].runs.item() == 2

@@ -62,7 +62,7 @@ and known users per period, process-hours, mean and peak reported memory HWM,
 main users, and platform activity. Model counts describe models active in
 each period, not cumulative model growth. User/platform tables include run
 counts and process-hours where available; the displayed top groups are ranked
-by run count. CSV downloads expose period, top-user, and top-platform data.
+by run count. CSV downloads expose period, user, and platform data, including pooled remaining groups.
 Periods without runs are shown as zero activity. Periods with runs but no
 valid compute measurements retain unknown compute values. Partial weeks/months
 at the window's edges contain only runs inside the window.
@@ -105,3 +105,17 @@ and distinct-user counts across groups need not sum to the overall distinct
 count. Memory lines describe each group's own observations. Empty periods and
 missing measurements retain the same zero-versus-unknown distinction as the
 overall view.
+
+### User and platform shares
+
+Two donut charts show each user's and platform's share over the full selected
+TOML timeframe. **Share measured by** switches between run count and allocated
+process-hours when positive compute usage is available. Compute percentages
+use measured process-hours only; the compute coverage count shows how many
+runs contributed. Missing attribution appears as `(unknown)`, and groups beyond
+`top_users` are pooled into **Other (remaining groups)** so shares retain all
+runs and measured usage. Totals and CSV downloads include the same pooled groups.
+
+Choose **Platform** or **User** under **Break down by** to see stacked bars of
+runs and allocated process-hours per day, week, or month. Distinct-count and
+memory metrics remain separate lines because they are not additive across groups.

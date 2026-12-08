@@ -312,26 +312,27 @@ def trend_overview(
         .to_pandas()
     )
     periods = complete_periods(periods, options.period, cutoff, now)
-    users = (
-        connection.execute(
-            cte + "SELECT COALESCE(username, '(unknown)') AS username, COUNT(*) AS runs, "
-            "SUM(process_hours) AS process_hours, COUNT(process_hours) AS compute_runs "
-            "FROM measured GROUP BY 1 ORDER BY runs DESC, username LIMIT ?",
-            [*window, options.top_users],
+
+    def shares(dimension: str) -> pd.DataFrame:
+        # Pool before summing so all observations contribute to the denominator.
+        label = f"COALESCE({dimension}, '(unknown)')"
+        return (
+            connection.execute(
+                cte + f", top_groups AS (SELECT {label} AS label, COUNT(*) AS n FROM measured "
+                f"GROUP BY 1 ORDER BY n DESC, label LIMIT {options.top_users}), "
+                f"labelled AS (SELECT *, CASE WHEN {label} IN (SELECT label FROM top_groups) "
+                f"THEN {label} ELSE 'Other (remaining groups)' END AS group_name FROM measured) "
+                f'SELECT group_name AS "{dimension}", COUNT(*) AS runs, '
+                "SUM(process_hours) AS process_hours, COUNT(process_hours) AS compute_runs "
+                "FROM labelled GROUP BY 1 ORDER BY runs DESC, 1",
+                window,
+            )
+            .to_arrow_table()
+            .to_pandas()
         )
-        .to_arrow_table()
-        .to_pandas()
-    )
-    platforms = (
-        connection.execute(
-            cte + "SELECT COALESCE(platform, '(unknown)') AS platform, COUNT(*) AS runs, "
-            "SUM(process_hours) AS process_hours, COUNT(process_hours) AS compute_runs "
-            "FROM measured GROUP BY 1 ORDER BY runs DESC, platform LIMIT ?",
-            [*window, options.top_users],
-        )
-        .to_arrow_table()
-        .to_pandas()
-    )
+
+    users = shares("username")
+    platforms = shares("platform")
     breakdowns = periods.assign(group="All runs")
     if options.breakdown != "overall":
         dimension = "platform" if options.breakdown == "platform" else "username"
