@@ -158,15 +158,19 @@ def show_trends(
     now = now if now is not None else pd.Timestamp.now(tz="UTC").floor("min")
     try:
         options = TrendOptions.from_mapping(settings.get("trends", {}))
-        period = st.selectbox(
-            "Group by", ["day", "week", "month"], index=["day", "week", "month"].index(options.period)
+        controls = st.columns(3)
+        period = controls[2].selectbox(
+            "Group by",
+            ["day", "week", "month"],
+            index=["day", "week", "month"].index(options.period),
+            key="trend_period",
         )
         choices = ["overall"]
         if options.platform_column in schema.columns:
             choices.append("platform")
         if options.user_column in schema.columns:
             choices.append("user")
-        breakdown = st.selectbox(
+        breakdown = controls[1].selectbox(
             "Break down by",
             choices,
             format_func=lambda value: value.title(),
@@ -196,109 +200,64 @@ def show_trends(
     periods = data.periods
     chart_data = data.breakdowns if options.breakdown != "overall" else periods
     color = "group" if options.breakdown != "overall" else None
+    metric_labels = {
+        "runs": "Runs",
+        "models": "Active models",
+        "versions": "Active versions",
+    }
+    if data.available["user"]:
+        metric_labels["active_users"] = "Known users"
+    if data.available["platform"]:
+        metric_labels["platforms"] = "Active platforms"
+    if data.available["compute"]:
+        metric_labels["process_hours"] = "Allocated process-hours"
+    if data.available["memory"]:
+        metric_labels.update(
+            {
+                "mean_memory": f"Mean memory HWM ({options.memory_unit})",
+                "peak_memory": f"Peak memory HWM ({options.memory_unit})",
+            }
+        )
+    metric_choices = list(metric_labels)
+    metric = controls[0].selectbox(
+        "Metric",
+        metric_choices,
+        index=metric_choices.index("process_hours") if "process_hours" in metric_choices else 0,
+        format_func=metric_labels.__getitem__,
+        key="trend_metric",
+    )
     if color:
         st.caption(
-            f"Charts show the top {options.top_users} {options.breakdown} groups by run count, "
-            "with all remaining groups pooled into Other. Summary cards remain overall totals."
+            f"The top {options.top_users} {options.breakdown} groups by run count are shown individually, "
+            "with remaining groups pooled into Other. Summary cards remain overall totals."
         )
-        activity_metric = st.selectbox(
-            "Activity metric",
-            ["runs", "models", "versions", "active_users"],
-            format_func=lambda value: {
-                "runs": "Runs",
-                "models": "Active models",
-                "versions": "Versions",
-                "active_users": "Known users",
-            }[value],
-        )
-        if activity_metric == "runs":
-            fig = px.bar(
-                chart_data,
-                x="period",
-                y="runs",
-                color=color,
-                barmode="stack",
-                title=f"Runs per period by {options.breakdown}",
-            )
+    if metric == "process_hours":
+        if data.summary["compute_runs"]:
+            st.metric("Total allocated process-hours", f"{data.summary['process_hours']:,.3f}")
         else:
-            fig = px.line(
-                chart_data,
-                x="period",
-                y=activity_metric,
-                color=color,
-                markers=True,
-                title=f"{activity_metric.replace('_', ' ').title()} by {options.breakdown}",
-            )
-    else:
-        fig = px.line(
-            periods,
-            x="period",
-            y=["runs", "models", "active_users"],
-            markers=True,
-            title="Runs, active models and known users per period",
-            labels={"value": "Count", "variable": "Activity"},
+            st.info("No valid process-count and wallclock pairs are available. Missing usage is not treated as zero.")
+        st.caption(
+            f"Compute coverage: {data.summary['compute_runs']:,} of {data.summary['runs']:,} runs. "
+            "Process-hours = processes * wallclock * seconds-per-unit / 3600. "
+            "This measures allocation, not actual CPU utilization. Missing or invalid pairs are excluded."
         )
+    elif metric in {"mean_memory", "peak_memory"}:
+        st.caption(
+            f"Memory coverage: {data.summary['memory_runs']:,} of {data.summary['runs']:,} runs. "
+            "Mean and peak use finite non-negative values in the configured source units; "
+            "no per-process scaling is assumed."
+        )
+    elif color and metric != "runs":
+        st.caption("Distinct counts describe each group's own runs and do not add up to the overall distinct count.")
+    title = f"{metric_labels[metric]} per {options.period}"
+    if color:
+        title += f" by {options.breakdown}"
+    if metric in {"runs", "process_hours"}:
+        fig = px.bar(chart_data, x="period", y=metric, color=color, barmode="stack", title=title)
+    else:
+        fig = px.line(chart_data, x="period", y=metric, color=color, markers=True, title=title)
+    fig.update_layout(xaxis_title="Run timestamp", yaxis_title=metric_labels[metric])
     st.plotly_chart(fig, width="stretch")
-    st.subheader("Compute usage")
-    if not data.available["compute"]:
-        st.info(
-            f"Compute trends need both `{options.processes_column}` and `{options.wallclock_column}`. "
-            "Supply procs and wallclock metadata, or map your columns in [trends]."
-        )
-    elif not data.summary["compute_runs"]:
-        st.info("No valid process-count and wallclock pairs are available. Missing usage is not treated as zero.")
-    else:
-        st.metric("Total allocated process-hours", f"{data.summary['process_hours']:,.3f}")
-        st.plotly_chart(
-            px.bar(
-                chart_data,
-                x="period",
-                y="process_hours",
-                color=color,
-                barmode="stack",
-                title="Allocated process-hours per period",
-            ),
-            width="stretch",
-        )
-    st.caption(
-        f"Compute coverage: {data.summary['compute_runs']:,} of {data.summary['runs']:,} runs. "
-        "Process-hours = processes * wallclock * seconds-per-unit / 3600. "
-        "This measures allocation, not actual CPU utilization. Processes must be positive integers; "
-        "wallclock must be finite and non-negative. Missing or invalid pairs are excluded."
-    )
-    st.subheader("Memory high-water mark")
-    if not data.available["memory"] or not data.summary["memory_runs"]:
-        st.info(f"No valid `{options.memory_column}` values are available for memory trends.")
-    else:
-        if color:
-            memory_stat = st.selectbox(
-                "Memory statistic",
-                ["mean_memory", "peak_memory"],
-                format_func=lambda value: "Mean HWM" if value == "mean_memory" else "Peak HWM",
-            )
-            fig = px.line(
-                chart_data,
-                x="period",
-                y=memory_stat,
-                color=color,
-                markers=True,
-                title=f"Reported memory HWM by {options.breakdown} ({options.memory_unit})",
-            )
-        else:
-            fig = px.line(
-                periods,
-                x="period",
-                y=["mean_memory", "peak_memory"],
-                markers=True,
-                title=f"Reported memory HWM ({options.memory_unit})",
-                labels={"value": options.memory_unit, "variable": "Statistic"},
-            )
-        st.plotly_chart(fig, width="stretch")
-    st.caption(
-        f"Memory coverage: {data.summary['memory_runs']:,} of {data.summary['runs']:,} runs. "
-        "Mean and peak use finite non-negative values in the configured source units; "
-        "no per-process scaling is assumed."
-    )
     st.subheader("User and platform share")
     share_metrics = ["runs"]
     if data.summary["compute_runs"] and data.summary["process_hours"] > 0:

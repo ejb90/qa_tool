@@ -57,9 +57,12 @@ top_users = 10
 ```
 
 The tab aggregates **all** matching rows in DuckDB, independent of the
-detailed analytical row limit. It plots run counts, distinct active models
-and known users per period, process-hours, mean and peak reported memory HWM,
-main users, and platform activity. Model counts describe models active in
+detailed analytical row limit. One main plot is controlled by **Metric**,
+**Break down by**, and **Group by**. Choose runs, active models/versions,
+known users, active platforms, allocated process-hours, or mean/peak memory HWM
+when the corresponding metadata is available. Runs and process-hours use
+stacked bars; distinct counts and memory statistics use lines. The user and
+platform share charts and CSV downloads remain separate below the main plot. Model counts describe models active in
 each period, not cumulative model growth. User/platform tables include run
 counts and process-hours where available; the displayed top groups are ranked
 by run count. CSV downloads expose period, user, and platform data, including pooled remaining groups.
@@ -92,8 +95,7 @@ Set `[tabs].whats_new = false` or `[tabs].trends = false` to hide either tab.
 ### Break down trends by platform or user
 
 Choose **Break down by: Overall, Platform, or User**. Platform/user modes show
-separate time series for a selectable activity metric and mean or peak memory
-HWM, plus stacked process-hour bars. The controls appear when the corresponding
+the selected metric in one time-series plot. The controls appear when the corresponding
 metadata column is available. The overall summary cards retain whole-window
 totals. Set `[trends].breakdown = "platform"` or `"user"` for a different default.
 
