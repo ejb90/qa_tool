@@ -41,6 +41,7 @@ def generate_runs(
         end = end.replace(tzinfo=UTC)
     end = end.astimezone(UTC)
     rng = random.Random(seed)
+    outcome_rng = random.Random(seed + 1)
     models = list(MODELS)
     rows = []
     for index in range(count):
@@ -68,6 +69,12 @@ def generate_runs(
         date = end - timedelta(seconds=age_seconds)
         version = VERSIONS[version_index]
         uid = str(uuid5(NAMESPACE_URL, f"qa-tool-demo/{seed}/{index}"))
+        # A separate random stream preserves the metric/anomaly generation sequence.
+        failure_probability = (0.01, 0.025, 0.035, 0.015)[platform_index]
+        if platform_index == 2 and age_seconds < 7 * 86400:
+            failure_probability = 0.15
+        outcome = outcome_rng.random()
+        status = None if outcome < 0.01 else "failed" if outcome < 0.01 + failure_probability else "passed"
         rows.append(
             {
                 "uid": uid,
@@ -85,6 +92,7 @@ def generate_runs(
                 "memory_hwm": memory,
                 "user": rng.choices(USERS, weights=(4, 3, 2, 1))[0],
                 "platform": PLATFORMS[platform_index],
+                "status": status,
                 "synthetic_outlier": anomaly,
             }
         )
@@ -129,7 +137,7 @@ def main() -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f"Created {len(runs):,} synthetic runs in {args.output}")
-    print("Trend fields: wallclock (seconds), procs, memory_hwm (MiB per job), user, platform.")
+    print("Trend fields: wallclock (seconds), procs, memory_hwm (MiB per job), user, platform, status.")
     print("No artifact files are generated. synthetic_outlier labels deliberately injected metric anomalies.")
 
 

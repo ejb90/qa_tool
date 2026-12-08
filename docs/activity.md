@@ -121,3 +121,42 @@ runs and measured usage. Totals and CSV downloads include the same pooled groups
 Choose **Platform** or **User** under **Break down by** to see stacked bars of
 runs and allocated process-hours per day, week, or month. Distinct-count and
 memory metrics remain separate lines because they are not additive across groups.
+
+### Model failure rates and platform robustness
+
+Select **Metric: Failing models (%)**, **Break down by: Platform**, and a daily,
+weekly, or monthly **Group by** to track model reliability over time. This uses
+run outcomes in a status field, independently of regression policies or metrics.
+
+For each time bucket and group, each distinct model counts once across all its
+versions. A model **fails if any run failed**. With no failures, a model passes
+only if **all** its runs have recognised passing statuses; otherwise its outcome
+is unknown. The plotted percentage is `100 * failed_models / assessed_models`,
+where assessed models are failed or passed models. Missing model identifiers
+are excluded from model counts. Empty or entirely unknown buckets are gaps,
+not 0% failures. Hover shows failed, assessed, unknown and observed model counts.
+CSV downloads include those counts and percentages. Unknown status coverage
+and runs without model identifiers are shown below the controls.
+
+Use **Run status mapping** to select your status column and enter failed and
+passed values, or configure the defaults in TOML:
+
+```toml
+[trends]
+status_column = "status"
+failed_statuses = ["failed", "failure", "error", "timeout", "timed_out"]
+passed_statuses = ["passed", "pass", "success", "succeeded", "ok", "completed"]
+```
+
+Matching ignores case and surrounding spaces. All other values, including
+running, cancelled, blanks and missing values, are unknown unless explicitly
+mapped. Failure/pass lists must be non-empty and disjoint. Boolean fields and
+exit codes can also be mapped by their text values (for example `"true"`/`"false"`
+or `"0"`/`"1"`); codes not listed remain unknown. Web edits apply to the current
+session; TOML stores the deployment defaults.
+
+A model failing anywhere within **Other (remaining groups)** is counted once in
+that pooled group, even if it ran on multiple platforms. Overall and grouped
+rates are calculated from distinct model outcomes, never by averaging platform
+percentages. Wider buckets and more repeats increase the chance of observing
+at least one failure, so compare periods with similar run coverage.

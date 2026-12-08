@@ -57,8 +57,12 @@ def complete_periods(periods: pd.DataFrame, period: str, cutoff: pd.Timestamp, n
         "compute_runs",
         "memory_runs",
         "unknown_user_runs",
+        "status_runs",
+        "unknown_status_runs",
+        "missing_model_runs",
     ):
-        result[column] = result[column].fillna(0).astype(int)
+        if column in result:
+            result[column] = result[column].fillna(0).astype(int)
     result.loc[empty, "process_hours"] = 0.0
     return result.reset_index()
 
@@ -112,6 +116,25 @@ class TrendOptions:
     platform_column: str = "platform"
     top_users: int = 10
     breakdown: str = "overall"
+    status_column: str = "status"
+    failed_statuses: tuple[str, ...] = ("failed", "failure", "error", "timeout", "timed_out")
+    passed_statuses: tuple[str, ...] = ("passed", "pass", "success", "succeeded", "ok", "completed")
+
+    def __post_init__(self) -> None:
+        """Normalize explicit outcome labels without treating arbitrary statuses as passes."""
+        if not isinstance(self.status_column, str) or not self.status_column:
+            raise ValueError("trends.status_column must be non-empty text")
+        for name in ("failed_statuses", "passed_statuses"):
+            values = getattr(self, name)
+            if (
+                not isinstance(values, (list, tuple))
+                or not values
+                or not all(isinstance(v, str) and v.strip() for v in values)
+            ):
+                raise ValueError(f"trends.{name} must be a non-empty list of status values")
+            object.__setattr__(self, name, tuple(dict.fromkeys(value.strip().lower() for value in values)))
+        if set(self.failed_statuses) & set(self.passed_statuses):
+            raise ValueError("Failed and passed status values must not overlap")
 
     @classmethod
     def from_mapping(cls, settings: dict[str, Any]) -> TrendOptions:
@@ -283,22 +306,28 @@ def trend_overview(
         f"{source('model')} AS model, {source('version')} AS version, "
         f"{procs} AS procs, {wallclock} AS wallclock, {memory} AS memory, "
         f"NULLIF(TRIM(CAST({user} AS VARCHAR)), '') AS username, "
-        f"NULLIF(TRIM(CAST({platform} AS VARCHAR)), '') AS platform FROM runs), "
+        f"NULLIF(TRIM(CAST({platform} AS VARCHAR)), '') AS platform, "
+        f"LOWER(NULLIF(TRIM(CAST({source(options.status_column)} AS VARCHAR)), '')) AS run_status FROM runs), "
         "measured AS (SELECT *, "
         f"CASE WHEN isfinite(procs) AND procs >= 1 AND floor(procs) = procs AND isfinite(wallclock) "
         f"AND wallclock >= 0 AND isfinite(procs * wallclock * {float(options.wallclock_seconds_per_unit)!r}) "
         f"THEN procs * wallclock * {float(options.wallclock_seconds_per_unit)!r} / 3600 END AS process_hours, "
-        "CASE WHEN isfinite(memory) AND memory >= 0 THEN memory END AS valid_memory "
+        "CASE WHEN isfinite(memory) AND memory >= 0 THEN memory END AS valid_memory, "
+        "COALESCE(run_status = ANY(?::VARCHAR[]), FALSE) AS is_failure, "
+        "COALESCE(run_status = ANY(?::VARCHAR[]), FALSE) AS is_pass "
         "FROM normalized WHERE stamp BETWEEN ? AND ?) "
     )
-    window = [cutoff.to_pydatetime(), now.to_pydatetime()]
+    window = [list(options.failed_statuses), list(options.passed_statuses), cutoff.to_pydatetime(), now.to_pydatetime()]
     aggregates = (
         "COUNT(*) AS runs, COUNT(DISTINCT model) AS models, COUNT(DISTINCT version) AS versions, "
         "COUNT(DISTINCT username) AS active_users, COUNT(DISTINCT platform) AS platforms, "
         "SUM(process_hours) AS process_hours, "
         "COUNT(process_hours) AS compute_runs, COUNT(valid_memory) AS memory_runs, "
         "AVG(valid_memory) AS mean_memory, MAX(valid_memory) AS peak_memory, "
-        "COUNT(*) FILTER (WHERE username IS NULL) AS unknown_user_runs"
+        "COUNT(*) FILTER (WHERE username IS NULL) AS unknown_user_runs, "
+        "COUNT(*) FILTER (WHERE is_failure OR is_pass) AS status_runs, "
+        "COUNT(*) FILTER (WHERE NOT (is_failure OR is_pass)) AS unknown_status_runs, "
+        "COUNT(*) FILTER (WHERE model IS NULL OR TRIM(CAST(model AS VARCHAR)) = '') AS missing_model_runs"
     )
     result = connection.execute(cte + "SELECT " + aggregates + " FROM measured", window)
     summary = dict(zip((item[0] for item in result.description), result.fetchone(), strict=True))
@@ -331,6 +360,45 @@ def trend_overview(
             .to_pandas()
         )
 
+    def model_outcomes(prefix: str, table: str, *, grouped: bool = False, whole_window: bool = False) -> pd.DataFrame:
+        dimensions = [] if whole_window else [f"date_trunc('{options.period}', stamp) AS period"]
+        if grouped:
+            dimensions.append('group_name AS "group"')
+        projection = ", ".join(dimensions)
+        keys = ["period"] if not whole_window else []
+        if grouped:
+            keys.append('"group"')
+        group_keys = ", ".join(keys)
+        per_model = (
+            prefix
+            + ", model_outcomes AS (SELECT "
+            + (projection + ", " if projection else "")
+            + "model, BOOL_OR(is_failure) AS failed, BOOL_OR(NOT (is_failure OR is_pass)) AS unknown "
+            + f"FROM {table} WHERE model IS NOT NULL AND TRIM(CAST(model AS VARCHAR)) <> '' "
+            + "GROUP BY "
+            + (group_keys + ", " if group_keys else "")
+            + "model) "
+        )
+        query = (
+            "SELECT "
+            + (group_keys + ", " if group_keys else "")
+            + "COUNT(*) AS observed_models, COUNT(*) FILTER (WHERE failed) AS failed_models, "
+            "COUNT(*) FILTER (WHERE failed OR NOT unknown) AS assessed_models, "
+            "COUNT(*) FILTER (WHERE NOT failed AND unknown) AS unknown_models, "
+            "100.0 * COUNT(*) FILTER (WHERE failed) / NULLIF(COUNT(*) FILTER (WHERE failed OR NOT unknown), 0) "
+            "AS failed_model_percentage FROM model_outcomes " + ("GROUP BY " + group_keys if group_keys else "")
+        )
+        return connection.execute(per_model + query, window).to_arrow_table().to_pandas()
+
+    def attach_outcomes(frame: pd.DataFrame, outcomes: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+        outcomes["period"] = pd.to_datetime(outcomes["period"], utc=True)
+        result = frame.merge(outcomes, how="left", on=keys)
+        for name in ("observed_models", "failed_models", "assessed_models", "unknown_models"):
+            result[name] = result[name].fillna(0).astype(int)
+        return result
+
+    summary.update(model_outcomes(cte, "measured", whole_window=True).iloc[0].to_dict())
+    periods = attach_outcomes(periods, model_outcomes(cte, "measured"), ["period"])
     users = shares("username")
     platforms = shares("platform")
     breakdowns = periods.assign(group="All runs")
@@ -355,11 +423,19 @@ def trend_overview(
         parts = []
         for group, rows in grouped.groupby("group", sort=False):
             parts.append(complete_periods(rows.drop(columns="group"), options.period, cutoff, now).assign(group=group))
-        breakdowns = pd.concat(parts, ignore_index=True) if parts else periods.assign(group="All runs")
+        if parts:
+            # Classify distinct models after pooling Other, so a model is never counted twice.
+            raw_breakdowns = pd.concat(parts, ignore_index=True)
+            breakdowns = attach_outcomes(
+                raw_breakdowns, model_outcomes(grouped_cte, "labelled", grouped=True), ["period", "group"]
+            )
+        else:
+            breakdowns = periods.assign(group="All runs")
     available = {
         "compute": options.processes_column in sources and options.wallclock_column in sources,
         "memory": options.memory_column in sources,
         "user": options.user_column in sources,
         "platform": options.platform_column in sources,
+        "status": options.status_column in sources,
     }
     return TrendOverview(summary, periods, users, available, platforms, breakdowns)

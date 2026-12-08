@@ -22,6 +22,7 @@ def test_activity_pages_show_single_metric_recent_outlier_and_compute(tmp_path: 
             "memory_hwm": [10] * 6,
             "user": ["alice"] * 6,
             "platform": ["cluster-a"] * 6,
+            "status": ["passed"] * 5 + ["failed"],
         }
     )
     path = tmp_path / "runs.duckdb"
@@ -84,3 +85,16 @@ def test_activity_pages_show_single_metric_recent_outlier_and_compute(tmp_path: 
     app.selectbox(key="trend_period").select("month").run(timeout=15)
     assert not app.exception
     assert len(app.get("plotly_chart")) == 4
+
+    app.selectbox(key="trend_metric").select("failed_model_percentage").run(timeout=15)
+    assert not app.exception
+    charts = [json.loads(item.proto.spec) for item in app.get("plotly_chart")][1:]
+    assert len(charts) == 3
+    assert charts[0]["layout"]["yaxis"]["range"] == [0, 100]
+    assert charts[0]["data"][0]["connectgaps"] is False
+    assert "unknown_models" in charts[0]["data"][0]["hovertemplate"]
+    assert any("Status coverage: 6 / 6 runs" in caption.value for caption in app.caption)
+    app.text_input(key="trend_failed_statuses").set_value("unrecognised-failure").run(timeout=15)
+    assert not app.exception
+    assert any("No model outcomes can be assessed" in info.value for info in app.info)
+    assert len(app.get("plotly_chart")) == 3  # What's New and the unchanged two share charts.

@@ -72,3 +72,9 @@ one with memory labelled in MiB and platform breakdowns selected by default:
 ```bash
 uv run qa-tool serve --settings examples/demo-settings.toml
 ```
+
+The generator also includes a `status` field (`passed`, `failed`, or missing).
+Synthetic failure rates vary by platform, with a recent increase on `demo-mpi`,
+so **Trends → Failing models (%) → Platform** demonstrates model reliability
+alongside status coverage. These outcomes are independent of metric outlier
+labels and do not represent real platform reliability.

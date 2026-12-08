@@ -507,6 +507,9 @@ def ingest(
     (a consistent memory unit). Compute usage requires BOTH procs and wallclock;
     allocated process-hours = procs * wallclock / 3600. Missing values are not zero.
 
+    Model failure trends also need status (for example passed or failed), model,
+    and date. Set the status field and recognised outcomes in dashboard [trends].
+
     Keep date as the run timestamp for What's New and Trends. These fields are
     optional for ingestion. Preserve them in include/exclude settings; declare
     procs as BIGINT, wallclock/memory_hwm as DOUBLE, and user/platform as VARCHAR.

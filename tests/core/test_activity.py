@@ -181,3 +181,91 @@ def test_trend_breakdowns_preserve_totals_including_other_groups(breakdown: str)
             assert shares.compute_runs.sum() == 3
             assert "Other (remaining groups)" in set(shares.iloc[:, 0])
             assert shares[shares.iloc[:, 0] == "Other (remaining groups)"].runs.item() == 2
+
+
+def test_model_failure_rate_counts_models_not_runs_and_preserves_unknowns() -> None:
+    """One failed repeat is enough; unknown outcomes and empty days cannot dilute the percentage."""
+    frame = pd.DataFrame(
+        {
+            "uid": [str(i) for i in range(14)],
+            "model": ["a"] * 6 + ["b", "b", "c", "d", "d", "e", "e", None],
+            "version": ["v1"] * 14,
+            "date": ["2026-12-07T12:00:00Z"] * 14,
+            "status": ["passed"] * 5
+            + [" FAILED ", "passed", "passed", None, "passed", "running", "error", None, "failed"],
+        }
+    )
+    with duckdb.connect() as connection:
+        connection.register("input_rows", frame)
+        connection.execute("CREATE TABLE runs AS SELECT * FROM input_rows")
+        result = trend_overview(connection, sources(frame), TrendOptions(), cutoff=window_start(NOW, 2), now=NOW)
+    row = result.periods.iloc[-1]
+    assert row.observed_models == 5
+    assert row.failed_models == 2
+    assert row.assessed_models == 3
+    assert row.unknown_models == 2
+    assert row.failed_model_percentage == pytest.approx(200 / 3)
+    assert row.status_runs == 11
+    assert row.unknown_status_runs == 3
+    assert row.missing_model_runs == 1
+    empty = result.periods[result.periods.runs == 0]
+    assert empty.failed_model_percentage.isna().all()
+    assert empty.observed_models.eq(0).all()
+    assert empty.status_runs.eq(0).all()
+
+
+def test_pooled_platform_failure_rates_reclassify_distinct_models() -> None:
+    """Other is calculated from model outcomes, not averaged platform percentages or double counts."""
+    frame = pd.DataFrame(
+        {
+            "uid": [str(i) for i in range(7)],
+            "model": ["m1", "m1", "m2", "m2", "m1", "m1", "m3"],
+            "version": ["v1"] * 7,
+            "date": ["2026-12-07T12:00:00Z"] * 7,
+            "platform": ["A"] * 4 + ["B", "C", "C"],
+            "status": ["failed", "passed", "passed", "passed", "passed", "failed", "passed"],
+        }
+    )
+    with duckdb.connect() as connection:
+        connection.register("input_rows", frame)
+        connection.execute("CREATE TABLE runs AS SELECT * FROM input_rows")
+        result = trend_overview(
+            connection,
+            sources(frame),
+            TrendOptions(breakdown="platform", top_users=1),
+            cutoff=window_start(NOW, 1),
+            now=NOW,
+        )
+    other = result.breakdowns[
+        (result.breakdowns.group == "Other (remaining groups)") & (result.breakdowns.runs > 0)
+    ].iloc[0]
+    assert other.observed_models == 2
+    assert other.failed_models == 1
+    assert other.failed_model_percentage == 50
+    assert result.periods.iloc[-1].failed_model_percentage == pytest.approx(100 / 3)
+
+
+def test_failure_status_mapping_and_unknown_periods() -> None:
+    """Numeric status fields are explicit, and unknown-only buckets remain gaps."""
+    frame = pd.DataFrame(
+        {
+            "model": ["a", "b", "c"],
+            "version": ["v1"] * 3,
+            "date": ["2026-12-06T12:00:00Z", "2026-12-07T12:00:00Z", "2026-12-07T12:00:00Z"],
+            "exit_code": [2, 0, 1],
+        }
+    )
+    options = TrendOptions(status_column="exit_code", failed_statuses=("1",), passed_statuses=("0",))
+    with duckdb.connect() as connection:
+        connection.register("input_rows", frame)
+        connection.execute("CREATE TABLE runs AS SELECT * FROM input_rows")
+        result = trend_overview(connection, sources(frame), options, cutoff=window_start(NOW, 2), now=NOW)
+    unknown = result.periods[result.periods.period.dt.day == 6].iloc[0]
+    assert unknown.unknown_models == 1
+    assert unknown.assessed_models == 0
+    assert pd.isna(unknown.failed_model_percentage)
+    assert result.periods.iloc[-1].failed_model_percentage == 50
+    with pytest.raises(ValueError, match="overlap"):
+        TrendOptions(failed_statuses=("Error",), passed_statuses=(" error ",))
+    with pytest.raises(ValueError, match="non-empty list"):
+        TrendOptions(failed_statuses=())

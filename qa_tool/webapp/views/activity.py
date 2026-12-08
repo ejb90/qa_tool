@@ -178,6 +178,65 @@ def show_trends(
             index=choices.index(options.breakdown) if options.breakdown in choices else 0,
             key="trend_breakdown",
         )
+        metric_labels = {
+            "runs": "Runs",
+            "models": "Active models",
+            "versions": "Active versions",
+        }
+        if options.user_column in schema.columns:
+            metric_labels["active_users"] = "Known users"
+        if options.platform_column in schema.columns:
+            metric_labels["platforms"] = "Active platforms"
+        if options.processes_column in schema.columns and options.wallclock_column in schema.columns:
+            metric_labels["process_hours"] = "Allocated process-hours"
+        if options.memory_column in schema.columns:
+            metric_labels.update(
+                {
+                    "mean_memory": f"Mean memory HWM ({options.memory_unit})",
+                    "peak_memory": f"Peak memory HWM ({options.memory_unit})",
+                }
+            )
+        metric_labels["failed_model_percentage"] = "Failing models (%)"
+        metric_choices = list(metric_labels)
+        metric = controls[0].selectbox(
+            "Metric",
+            metric_choices,
+            index=metric_choices.index("process_hours") if "process_hours" in metric_choices else 0,
+            format_func=metric_labels.__getitem__,
+            key="trend_metric",
+        )
+        if metric == "failed_model_percentage":
+            with st.expander("Run status mapping"):
+                columns = list(dict.fromkeys([options.status_column, *schema.columns]))
+                status_column = st.selectbox(
+                    "Status column",
+                    columns,
+                    format_func=lambda name: name if name in schema.columns else f"{name} (not present)",
+                    key="trend_status_column",
+                )
+                failed_values = st.text_input(
+                    "Failed status values (comma separated)",
+                    ", ".join(options.failed_statuses),
+                    key="trend_failed_statuses",
+                )
+                passed_values = st.text_input(
+                    "Passed status values (comma separated)",
+                    ", ".join(options.passed_statuses),
+                    key="trend_passed_statuses",
+                )
+                options = replace(
+                    options,
+                    status_column=status_column,
+                    failed_statuses=tuple(value.strip() for value in failed_values.split(",") if value.strip()),
+                    passed_statuses=tuple(value.strip() for value in passed_values.split(",") if value.strip()),
+                )
+                st.caption(
+                    "Values ignore case and surrounding spaces. All other values, including blanks, are unknown. "
+                    "Each model counts once per period and group, across versions. Any failure makes it fail. "
+                    "A model with no failures passes only when every run has a recognised passing status; "
+                    "otherwise it is unknown. Unknown models are excluded from the denominator. "
+                    "Periods without assessed models are gaps."
+                )
         options = replace(options, period=period, breakdown=breakdown)
         data = load_trend_activity(revision, generation, schema, options, now)
     except (OSError, ValueError, OverflowError) as error:
@@ -202,38 +261,35 @@ def show_trends(
     periods = data.periods
     chart_data = data.breakdowns if options.breakdown != "overall" else periods
     color = "group" if options.breakdown != "overall" else None
-    metric_labels = {
-        "runs": "Runs",
-        "models": "Active models",
-        "versions": "Active versions",
-    }
-    if data.available["user"]:
-        metric_labels["active_users"] = "Known users"
-    if data.available["platform"]:
-        metric_labels["platforms"] = "Active platforms"
-    if data.available["compute"]:
-        metric_labels["process_hours"] = "Allocated process-hours"
-    if data.available["memory"]:
-        metric_labels.update(
-            {
-                "mean_memory": f"Mean memory HWM ({options.memory_unit})",
-                "peak_memory": f"Peak memory HWM ({options.memory_unit})",
-            }
-        )
-    metric_choices = list(metric_labels)
-    metric = controls[0].selectbox(
-        "Metric",
-        metric_choices,
-        index=metric_choices.index("process_hours") if "process_hours" in metric_choices else 0,
-        format_func=metric_labels.__getitem__,
-        key="trend_metric",
-    )
     if color:
         st.caption(
             f"The top {options.top_users} {options.breakdown} groups by run count are shown individually, "
             "with remaining groups pooled into Other. Summary cards remain overall totals."
         )
-    if metric == "process_hours":
+    plot_available = True
+    if metric == "failed_model_percentage":
+        st.caption(
+            "Models fail if any run failed in the period. Percentage uses models with a known outcome; "
+            "hover for failed, assessed and unknown model counts."
+        )
+        st.caption(
+            f"Status coverage: {data.summary['status_runs']:,} / {data.summary['runs']:,} runs. "
+            f"Unknown statuses: {data.summary['unknown_status_runs']:,}; "
+            f"runs without a model identifier: {data.summary['missing_model_runs']:,}."
+        )
+        if not data.available["status"]:
+            st.info(
+                f"Model failure trends need `{options.status_column}` metadata. "
+                "Add a status field during ingestion or choose your field in Run status mapping."
+            )
+            plot_available = False
+        elif not chart_data["assessed_models"].sum():
+            st.info(
+                "No model outcomes can be assessed with these status mappings. "
+                "Unknown outcomes are not treated as passes."
+            )
+            plot_available = False
+    elif metric == "process_hours":
         if data.summary["compute_runs"]:
             st.metric("Total allocated process-hours", f"{data.summary['process_hours']:,.3f}")
         else:
@@ -254,12 +310,23 @@ def show_trends(
     title = f"{metric_labels[metric]} per {options.period}"
     if color:
         title += f" by {options.breakdown}"
-    if metric in {"runs", "process_hours"}:
-        fig = px.bar(chart_data, x="period", y=metric, color=color, barmode="stack", title=title)
-    else:
-        fig = px.line(chart_data, x="period", y=metric, color=color, markers=True, title=title)
-    fig.update_layout(xaxis_title="Run timestamp", yaxis_title=metric_labels[metric])
-    st.plotly_chart(fig, width="stretch")
+    if plot_available:
+        if metric in {"runs", "process_hours"}:
+            fig = px.bar(chart_data, x="period", y=metric, color=color, barmode="stack", title=title)
+        else:
+            hover_data = (
+                ["failed_models", "assessed_models", "unknown_models", "observed_models"]
+                if metric == "failed_model_percentage"
+                else None
+            )
+            fig = px.line(
+                chart_data, x="period", y=metric, color=color, markers=True, title=title, hover_data=hover_data
+            )
+        if metric == "failed_model_percentage":
+            fig.update_yaxes(range=[0, 100], ticksuffix="%")
+            fig.update_traces(connectgaps=False)
+        fig.update_layout(xaxis_title="Run timestamp", yaxis_title=metric_labels[metric])
+        st.plotly_chart(fig, width="stretch")
     st.subheader("User and platform share")
     share_metrics = ["runs"]
     if data.summary["compute_runs"] and data.summary["process_hours"] > 0:
@@ -315,6 +382,9 @@ def show_trends(
                 "memory_unit": options.memory_unit,
                 "user": options.user_column,
                 "platform": options.platform_column,
+                "status": options.status_column,
+                "failed_statuses": options.failed_statuses,
+                "passed_statuses": options.passed_statuses,
             }
         )
     if color:

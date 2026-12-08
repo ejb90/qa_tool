@@ -145,3 +145,8 @@ memory_unit = "source units"
 user_column = "user"
 platform_column = "platform"
 top_users = 10
+
+# Explicit run outcomes for model robustness trends; these are not regression gates.
+status_column = "status"
+failed_statuses = ["failed", "failure", "error", "timeout", "timed_out"]
+passed_statuses = ["passed", "pass", "success", "succeeded", "ok", "completed"]

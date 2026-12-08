@@ -263,3 +263,18 @@ For automated pipelines, stop on the first failed ingestion and publish the data
 - Configure `[database].artifact_root` for every dashboard deployment and store artifact paths that resolve inside it. Relative database paths may be relative to the process working directory or to `artifact_root`, but their canonical target must remain beneath the configured root.
 - When modifying `runs` outside QA Tool, rebuild `run_summary` before relying on the Overview page.
 - For remote deployment, publish complete database-and-artifact snapshots rather than replacing a live database in place. See [Deployment](deployment.md).
+
+## Run status for model failure trends
+
+Include `status`, `model`, `date`, and `platform` in run metadata to track the
+fraction of failing models by platform and time, for example:
+
+```json
+{"uid": "run-123", "model": "h2", "version": "v2.1.0", "date": "2026-12-08T12:00:00Z", "platform": "cluster-a", "status": "failed"}
+```
+
+Keep `status` and `platform` in ingestion include/exclude rules, and declare
+them as `VARCHAR` when using explicit field types. A custom status field or
+exit-code column can be mapped with `[trends].status_column`, `failed_statuses`,
+and `passed_statuses`. Missing and unrecognised outcomes are reported as
+unknown, not silently treated as passes. See [model failure rates](activity.md#model-failure-rates-and-platform-robustness).
