@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-import pandas as pd
 import streamlit as st
 
 from qa_tool.core.archive import (
-    comparison_archive_zip,
+    ARCHIVE_FORMATS,
     list_comparison_archives_from_roots,
+    read_archive_table,
     verify_comparison_archive,
 )
+from qa_tool.webapp.exports import show_archive_download
 
 
 def show_saved_comparisons(settings: dict[str, Any]) -> None:
@@ -81,14 +82,9 @@ def show_saved_comparisons(settings: dict[str, Any]) -> None:
                 mime="application/xml",
             )
     st.subheader("Comparison")
-    st.dataframe(pd.read_parquet(archive.path / "comparison.parquet"), use_container_width=True, hide_index=True)
+    st.dataframe(read_archive_table(archive, "comparison"), use_container_width=True, hide_index=True)
     with st.expander("Recorded input runs"):
-        st.dataframe(pd.read_parquet(archive.path / "runs.parquet"), use_container_width=True, hide_index=True)
-    st.download_button(
-        "Download snapshot ZIP",
-        data=comparison_archive_zip(archive),
-        file_name=f"{archive.path.name}.zip",
-        mime="application/zip",
-        key="saved_comparison_download",
-        use_container_width=True,
-    )
+        st.dataframe(read_archive_table(archive, "runs"), use_container_width=True, hide_index=True)
+    archive_format = st.selectbox("Download archive format", list(ARCHIVE_FORMATS), key="saved_archive_format")
+    st.caption(f"Stored data format: {archive.manifest.get('data_format', 'legacy Parquet and CSV')}.")
+    show_archive_download(archive, "saved_comparison_download", archive_format=archive_format)

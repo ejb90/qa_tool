@@ -21,7 +21,11 @@ from rich.table import Table
 from qa_tool.cli import commands
 from qa_tool.cli.rendering import OutputFormat, require_png_support
 from qa_tool.core.archive import (
+    ARCHIVE_FORMATS,
+    DATA_FORMATS,
+    ArchiveOptions,
     ComparisonArchive,
+    comparison_archive_bytes,
     create_comparison_archive,
     find_comparison_archive_in_roots,
     list_comparison_archives_from_roots,
@@ -104,6 +108,16 @@ def analysis_options(function: CommandCallback) -> CommandCallback:
 def comparison_options(function: CommandCallback) -> CommandCallback:
     """Add options shared by commands that create comparison snapshots."""
     decorators = (
+        click.option(
+            "--archive-format",
+            type=click.Choice(list(ARCHIVE_FORMATS)),
+            help="Portable archive format (default: tar.gz or [archive] setting).",
+        ),
+        click.option(
+            "--data-format",
+            type=click.Choice(DATA_FORMATS),
+            help="Snapshot table format (default: parquet or [archive] setting).",
+        ),
         click.option("--database", type=click.Path(path_type=Path), help="Override the configured DuckDB path."),
         click.option(
             "--settings", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Analysis settings TOML."
@@ -176,6 +190,19 @@ def gate_options(function: CommandCallback) -> CommandCallback:
 def print_saved_archive(archive: ComparisonArchive) -> None:
     """Print the identity and location of a newly saved archive."""
     Console().print(f"[bold green]Saved comparison {archive.snapshot_id}[/bold green]\n{archive.path}")
+
+
+def comparison_archive_formats(
+    settings: dict[str, Any], archive_format: str | None, data_format: str | None
+) -> dict[str, str]:
+    """Resolve per-command overrides and validated TOML format defaults."""
+    values = dict(settings.get("archive", {}))
+    if archive_format is not None:
+        values["archive_format"] = archive_format
+    if data_format is not None:
+        values["data_format"] = data_format
+    options = ArchiveOptions.from_mapping(values)
+    return {"archive_format": options.archive_format, "data_format": options.data_format}
 
 
 def comparison_archive_root(archive_dir: Path | None, settings: dict[str, Any]) -> Path:
@@ -637,6 +664,8 @@ def compare_versions(
     database: Path | None,
     settings: Path | None,
     archive_dir: Path | None,
+    archive_format: str | None,
+    data_format: str | None,
     metric: str | None,
 ) -> None:
     """Compare two versions across their shared models."""
@@ -647,6 +676,7 @@ def compare_versions(
     print_saved_archive(
         create_comparison_archive(
             comparison_archive_root(archive_dir, analysis_settings),
+            **comparison_archive_formats(analysis_settings, archive_format, data_format),
             comparison_type="versions",
             base_label=base_version,
             test_label=test_version,
@@ -669,6 +699,8 @@ def compare_models(
     database: Path | None,
     settings: Path | None,
     archive_dir: Path | None,
+    archive_format: str | None,
+    data_format: str | None,
     metric: str | None,
 ) -> None:
     """Compare aggregate values for two model groups."""
@@ -679,6 +711,7 @@ def compare_models(
     print_saved_archive(
         create_comparison_archive(
             comparison_archive_root(archive_dir, analysis_settings),
+            **comparison_archive_formats(analysis_settings, archive_format, data_format),
             comparison_type="models",
             base_label=", ".join(base_models),
             test_label=", ".join(test_models),
@@ -708,6 +741,8 @@ def compare_collections(
     database: Path | None,
     settings: Path | None,
     archive_dir: Path | None,
+    archive_format: str | None,
+    data_format: str | None,
     metric: str | None,
 ) -> None:
     """Compare two collections selected from any database field."""
@@ -728,6 +763,7 @@ def compare_collections(
     print_saved_archive(
         create_comparison_archive(
             comparison_archive_root(archive_dir, analysis_settings),
+            **comparison_archive_formats(analysis_settings, archive_format, data_format),
             comparison_type="collections",
             base_label=base_label,
             test_label=test_label,
@@ -756,6 +792,8 @@ def compare_runs(
     database: Path | None,
     settings: Path | None,
     archive_dir: Path | None,
+    archive_format: str | None,
+    data_format: str | None,
     metric: str | None,
 ) -> None:
     """Compare scalar metrics for two runs selected by UID."""
@@ -777,6 +815,7 @@ def compare_runs(
     print_saved_archive(
         create_comparison_archive(
             comparison_archive_root(archive_dir, analysis_settings),
+            **comparison_archive_formats(analysis_settings, archive_format, data_format),
             comparison_type="runs",
             base_label=top_uid,
             test_label=bottom_uid,
@@ -1006,22 +1045,37 @@ def verify_archive(snapshot_id: str, archive_dir: tuple[Path, ...], settings: Pa
 @archive_group.command("export")
 @click.argument("snapshot_id")
 @click.option("--output", type=click.Path(dir_okay=False, path_type=Path), required=True)
+@click.option(
+    "--format",
+    "export_format",
+    type=click.Choice(["html", "tar.gz", "zip"]),
+    help="Export format; inferred from .html, .zip, or .tar.gz output (otherwise tar.gz).",
+)
 @click.option("--force", is_flag=True, help="Replace an existing output file.")
 @archive_search_options
 @handle_errors
 def export_archive(
     snapshot_id: str,
     output: Path,
+    export_format: str | None,
     force: bool,
     archive_dir: tuple[Path, ...],
     settings: Path | None,
 ) -> None:
-    """Recover a snapshot's standalone HTML report."""
+    """Export a complete snapshot archive or its standalone HTML report."""
     item = find_comparison_archive_in_roots(archive_search_roots(archive_dir, settings), snapshot_id)
     if output.exists() and not force:
         raise ValueError(f"Output already exists: {output}. Use --force to replace it.")
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes((item.path / "report.html").read_bytes())
+    export_format = export_format or (
+        "html" if output.suffix == ".html" else "zip" if output.suffix == ".zip" else "tar.gz"
+    )
+    data = (
+        (item.path / "report.html").read_bytes()
+        if export_format == "html"
+        else comparison_archive_bytes(item, export_format)
+    )
+    output.write_bytes(data)
     Console().print(f"Exported {item.snapshot_id} to {output}")
 
 

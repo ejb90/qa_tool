@@ -13,7 +13,6 @@ qa_tool_archive/
 └── 20261121T143022Z_versions_v1.0.0_to_v2.0.0_a8c41f92de10/
     ├── manifest.json
     ├── runs.parquet
-    ├── comparison.csv
     ├── comparison.parquet
     ├── report.html
     ├── checksums.sha256
@@ -26,7 +25,6 @@ qa_tool_archive/
 | --- | --- |
 | `manifest.json` | Snapshot ID, UTC creation time, creating OS user, schema and QA Tool versions, comparison type, labels, run UIDs, metrics, selection parameters, and file inventory. |
 | `runs.parquet` | Complete database rows used as the base and test inputs. `comparison_role` identifies the side. |
-| `comparison.csv` | Portable calculated result table. |
 | `comparison.parquet` | Typed calculated result table for exact programmatic reuse. |
 | `report.html` | Standalone human-readable report with Plotly embedded; it does not require a network connection or the live database. |
 | `checksums.sha256` | SHA-256 digest for every recorded file, including captured artifacts. |
@@ -35,9 +33,42 @@ qa_tool_archive/
 
 Aggregate version, model, and collection comparisons are fully reproducible from their recorded run rows. A run-to-run snapshot created by either interface also copies each resolved local artifact directory. Remote object-store artifacts are not downloaded automatically; their original reference remains in the recorded run row.
 
-Gate snapshots use archive schema version 3. Their manifest also records the
+New snapshots use archive schema version 4, recording the selected archive and data formats. Gate snapshots also preserve policy and JUnit evidence. Their manifest also records the
 gate status, pass/failure counts, and concise failure descriptions. Existing
 comparison snapshots remain readable and verifiable.
+
+## Choose archive and data formats
+
+In **Preserve this comparison**, choose **Archive format** (`tar.gz` or `zip`)
+and **Data format** (`parquet`, `json`, `csv`, or **All**), then save the snapshot.
+The defaults are **tar.gz** and **Parquet**. Regression Policies provides the
+same controls when preserving evaluated comparisons. Saved Comparisons can
+download an existing snapshot as either tar.gz or ZIP.
+
+The snapshot directory stores `runs` and `comparison` tables only in the
+requested representation, or all three when **All** is selected. Parquet
+preserves typed data; JSON uses pandas' table orientation with schema and ISO
+dates; CSV includes a companion schema and null marker so the app can recover
+column types and distinguish missing values from empty strings. JSON follows
+standard JSON conventions and represents non-finite numeric values as null.
+Every snapshot still includes the HTML report, manifest, checksums, and any
+captured artifacts or gate evidence. Existing Parquet/CSV snapshots remain readable.
+Compression is applied when downloading or exporting the snapshot directory.
+
+CLI comparisons accept `--archive-format tar.gz|zip` and
+`--data-format parquet|json|csv|all`, overriding the TOML defaults:
+
+```bash
+qa-tool compare versions v1.0.0 v2.0.0 --data-format all --archive-format tar.gz
+qa-tool archive export SNAPSHOT_ID --output comparison.tar.gz
+qa-tool archive export SNAPSHOT_ID --output comparison.zip
+qa-tool archive export SNAPSHOT_ID --output comparison.html
+```
+
+`archive export --format` explicitly selects `tar.gz`, `zip`, or `html`;
+otherwise the filename selects the format, defaulting to tar.gz for an
+unrecognized extension. Exporting changes the compression, not the table
+formats already recorded in the immutable snapshot.
 
 ## Create snapshots from the CLI
 
@@ -108,6 +139,8 @@ The archive locations are deliberately asymmetric:
 
 ```toml
 [archive]
+archive_format = "tar.gz"  # tar.gz or zip
+data_format = "parquet"    # parquet, json, csv, or all
 save_path = "./qa_tool_archive"
 search_paths = ["./qa_tool_archive", "/shared/qa/comparisons"]
 ```
@@ -122,7 +155,7 @@ The `created_by` field comes from `getpass.getuser()`, which uses the account ru
 - Treat snapshot directories as append-only. Editing is possible at the filesystem level, but checksum verification will expose the change.
 - Use a shared writable archive path when CLI and web-app users need to see the same records.
 - Account for artifact size when preserving individual runs. Files from the resolved local artifact directory are copied only within the configured artifact file-count, individual-size, and total-size limits; links are rejected.
-- Keep `manifest.json` and `checksums.sha256` with the data files when transferring a snapshot. The web ZIP download does this automatically.
+- Keep `manifest.json` and `checksums.sha256` with the data files when transferring a snapshot. The web tar.gz and ZIP downloads do this automatically.
 
 !!! warning "Archive writes"
 

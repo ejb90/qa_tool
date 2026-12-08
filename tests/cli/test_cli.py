@@ -361,7 +361,7 @@ def test_compare_collections_supports_keyword_field_selection(
     output = capsys.readouterr().out
     assert "release minus main" in output
     assert "Saved comparison" in output
-    assert len(list(archive_dir.glob("*/comparison.csv"))) == 1
+    assert len(list(archive_dir.glob("*/comparison.parquet"))) == 1
 
 
 def test_terse_collection_comparison_combines_all_metrics(
@@ -682,3 +682,46 @@ def test_reports_print_destination_and_verbose_paths(
     verbose_error = capsys.readouterr().err
     assert "Wrote files:" in verbose_error
     assert str(quiet_output_dir / "model_h2_density.html") in verbose_error
+
+
+@pytest.mark.parametrize("archive_format", ["tar.gz", "zip"])
+def test_comparison_format_flags_and_portable_export(database_path: Path, tmp_path: Path, archive_format: str) -> None:
+    """CLI overrides TOML table defaults and exports the selected complete archive."""
+    import tarfile
+    from zipfile import ZipFile
+
+    from qa_tool.core.archive import list_comparison_archives
+
+    root = tmp_path / "archive"
+    settings = tmp_path / "analysis.toml"
+    settings.write_text('[archive]\ndata_format = "csv"\narchive_format = "zip"\n')
+    main(
+        [
+            "compare",
+            "versions",
+            "v1.0.0",
+            "v2.0.0",
+            "--database",
+            str(database_path),
+            "--archive-dir",
+            str(root),
+            "--settings",
+            str(settings),
+            "--data-format",
+            "all",
+            "--archive-format",
+            archive_format,
+        ]
+    )
+    archive = list_comparison_archives(root)[0]
+    assert archive.manifest["data_format"] == "all"
+    assert archive.manifest["archive_format"] == archive_format
+    output = tmp_path / f"comparison.{archive_format}"
+    main(["archive", "export", archive.snapshot_id, "--archive-dir", str(root), "--output", str(output)])
+    if archive_format == "zip":
+        with ZipFile(output) as bundle:
+            names = bundle.namelist()
+    else:
+        with tarfile.open(output, "r:gz") as bundle:
+            names = bundle.getnames()
+    assert all(f"{archive.path.name}/comparison.{extension}" in names for extension in ("parquet", "json", "csv"))

@@ -109,6 +109,8 @@ outliers = true
 height = 520
 
 [archive]
+archive_format = "tar.gz"
+data_format = "parquet"
 save_path = "qa_tool_archive"
 search_paths = ["qa_tool_archive"]
 

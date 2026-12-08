@@ -99,9 +99,9 @@ def test_archive_verification_reports_tampering(tmp_path: Path) -> None:
         comparison=pd.DataFrame([{"metric": "density", "bottom_minus_top": 0.0}]),
         metrics=["density"],
     )
-    (archive.path / "comparison.csv").write_text("tampered\n", encoding="utf-8")
+    (archive.path / "comparison.parquet").write_text("tampered\n", encoding="utf-8")
 
-    assert verify_comparison_archive(archive) == ["checksum mismatch: comparison.csv"]
+    assert verify_comparison_archive(archive) == ["checksum mismatch: comparison.parquet"]
 
 
 def test_gate_archive_records_policy_junit_summary_and_report(tmp_path: Path) -> None:
@@ -132,7 +132,7 @@ def test_gate_archive_records_policy_junit_summary_and_report(tmp_path: Path) ->
     manifest = json.loads((archive.path / "manifest.json").read_text(encoding="utf-8"))
     assert (archive.path / "gate-policy.toml").read_text(encoding="utf-8") == policy
     assert (archive.path / "gate-results.xml").read_text(encoding="utf-8") == junit
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 4
     assert manifest["gate"]["status"] == "failed"
     assert manifest["files"]["gate_results"] == "gate-results.xml"
     assert "FAILED" in (archive.path / "report.html").read_text(encoding="utf-8")
@@ -260,3 +260,59 @@ def test_archive_verification_requires_checksum_file(tmp_path: Path) -> None:
     archive = ComparisonArchive(snapshot_id="snapshot", path=tmp_path, manifest={})
 
     assert verify_comparison_archive(archive) == ["missing checksums.sha256"]
+
+
+@pytest.mark.parametrize("data_format", ["parquet", "json", "csv", "all"])
+@pytest.mark.parametrize("archive_format", ["tar.gz", "zip"])
+def test_archive_format_choices_round_trip(tmp_path: Path, data_format: str, archive_format: str) -> None:
+    """Every data/compression pairing can be recovered without depending on Parquet."""
+    import tarfile
+    from io import BytesIO
+
+    from qa_tool.core.archive import comparison_archive_bytes, read_archive_table
+
+    runs = pd.DataFrame(
+        {
+            "uid": ["001", "002"],
+            "model": ["NA", ""],
+            "density": [1.25, None],
+            "date": pd.to_datetime(["2026-12-01T12:00:00Z", "2026-12-02T12:00:00Z"]),
+            "modified": [True, False],
+        }
+    )
+    comparison = pd.DataFrame({"metric": ["density"], "delta": [0.25]})
+    archive = create_comparison_archive(
+        tmp_path,
+        comparison_type="runs",
+        base_label="001",
+        test_label="002",
+        base_runs=runs.iloc[:1],
+        test_runs=runs.iloc[1:],
+        comparison=comparison,
+        metrics=["density"],
+        data_format=data_format,
+        archive_format=archive_format,
+    )
+    assert verify_comparison_archive(archive) == []
+    restored = read_archive_table(archive, "runs")
+    assert restored.uid.tolist() == ["001", "002"]
+    assert restored.model.tolist() == ["NA", ""]
+    assert restored.modified.tolist() == [True, False]
+    assert restored.date.tolist() == runs.date.tolist()
+    assert restored.density.iloc[0] == 1.25
+    assert pd.isna(restored.density.iloc[1])
+    pd.testing.assert_frame_equal(read_archive_table(archive, "comparison"), comparison)
+    formats = {"parquet", "json", "csv"} if data_format == "all" else {data_format}
+    for extension in {"parquet", "json", "csv"}:
+        assert (archive.path / f"runs.{extension}").exists() == (extension in formats)
+        assert (archive.path / f"comparison.{extension}").exists() == (extension in formats)
+    data = comparison_archive_bytes(archive)
+    if archive_format == "zip":
+        with ZipFile(BytesIO(data)) as package:
+            names = package.namelist()
+    else:
+        with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as package:
+            names = package.getnames()
+    assert f"{archive.path.name}/report.html" in names
+    assert f"{archive.path.name}/manifest.json" in names
+    assert all(f"{archive.path.name}/runs.{extension}" in names for extension in formats)

@@ -10,10 +10,11 @@ import pandas as pd
 import streamlit as st
 from packaging.version import Version
 
-from qa_tool.core.archive import comparison_archive_zip, create_comparison_archive
+from qa_tool.core.archive import create_comparison_archive
 from qa_tool.core.comparisons import build_collection_metric_deltas
 from qa_tool.core.gates import GatePolicy, evaluate_gate, gate_evaluation_junit, parse_gate_policy
 from qa_tool.core.policies import gate_policy_toml, policy_files, read_policy_revision, save_policy_revision
+from qa_tool.webapp.exports import select_archive_formats, show_archive_download
 from qa_tool.webapp.heatmaps import show_regression_heatmap
 from qa_tool.webapp.views.compare_collection import collection_parameter_columns, select_collection_runs
 
@@ -196,9 +197,14 @@ def show_regression_policies(
     )
     junit = gate_evaluation_junit(evaluation)
     st.download_button("Download results JUnit XML", junit, file_name="regression.xml", mime="application/xml")
+    formats = select_archive_formats(settings, "policy_evidence")
+    if formats is None:
+        return
     selection = hashlib.sha256(
         (
             source
+            + formats.archive_format
+            + formats.data_format
             + mode
             + base_label
             + test_label
@@ -210,6 +216,8 @@ def show_regression_policies(
         try:
             archive = create_comparison_archive(
                 settings.get("archive", {}).get("save_path", "qa_tool_archive"),
+                archive_format=formats.archive_format,
+                data_format=formats.data_format,
                 comparison_type="versions" if mode == "Versions" else "collections",
                 base_label=base_label,
                 test_label=test_label,
@@ -239,11 +247,6 @@ def show_regression_policies(
         archive = saved[1]
         st.success(f"Preserved comparison `{archive.snapshot_id}` with its exact policy and results.")
         st.link_button("Open saved comparison", f"?view=saved_comparisons&comparison={archive.snapshot_id}")
-        st.download_button(
-            "Download evaluated snapshot ZIP",
-            comparison_archive_zip(archive),
-            file_name=f"{archive.path.name}.zip",
-            mime="application/zip",
-        )
+        show_archive_download(archive, "evaluated_snapshot_download")
 
     show_regression_heatmap(base_runs, test_runs, policy, "policy_regression_heatmap")

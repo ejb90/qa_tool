@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import getpass
 import hashlib
 import html
 import json
 import re
 import shutil
+import tarfile
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -21,10 +23,14 @@ from uuid import uuid4
 import pandas as pd
 import plotly.express as px
 import plotly.io as pio
+import pyarrow as pa
+import pyarrow.csv as arrow_csv
 
 from qa_tool.core.artifacts import ArtifactLimits, iter_artifact_files, local_artifact_candidates
 
-ARCHIVE_SCHEMA_VERSION = 3
+ARCHIVE_SCHEMA_VERSION = 4
+ARCHIVE_FORMATS = {"tar.gz": "application/gzip", "zip": "application/zip"}
+DATA_FORMATS = ("parquet", "json", "csv", "all")
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,91 @@ class ComparisonArchive:
     snapshot_id: str
     path: Path
     manifest: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ArchiveOptions:
+    """Validated defaults for comparison data and portable archive downloads."""
+
+    archive_format: str = "tar.gz"
+    data_format: str = "parquet"
+
+    def __post_init__(self) -> None:
+        """Reject unsupported formats before writing a snapshot."""
+        if not isinstance(self.archive_format, str) or self.archive_format not in ARCHIVE_FORMATS:
+            raise ValueError("archive_format must be tar.gz or zip")
+        if not isinstance(self.data_format, str) or self.data_format not in DATA_FORMATS:
+            raise ValueError("data_format must be parquet, json, csv, or all")
+
+    @classmethod
+    def from_mapping(cls, values: dict[str, Any]) -> ArchiveOptions:
+        """Read optional TOML defaults while ignoring archive path settings."""
+        return cls(values.get("archive_format", "tar.gz"), values.get("data_format", "parquet"))
+
+
+def _write_archive_table(frame: pd.DataFrame, directory: Path, name: str, data_format: str) -> dict[str, str]:
+    """Write the requested representations of one table with a typed CSV schema."""
+    files = {}
+    formats = DATA_FORMATS[:-1] if data_format == "all" else (data_format,)
+    for format_name in formats:
+        filename = f"{name}.{format_name}"
+        path = directory / filename
+        if format_name == "parquet":
+            frame.to_parquet(path, index=False)
+        elif format_name == "json":
+            frame.to_json(path, orient="table", index=False, date_format="iso", date_unit="ns", double_precision=15)
+        else:
+            null_marker = f"~{uuid4().hex[:6]}~"
+            while frame.astype(str).eq(null_marker).any().any():
+                null_marker = f"~{uuid4().hex[:6]}~"
+            frame.to_csv(path, index=False, na_rep=null_marker)
+            schema = pa.Table.from_pandas(frame, preserve_index=False).schema
+            schema_name = f"{name}.schema.json"
+            (directory / schema_name).write_text(
+                json.dumps(
+                    {
+                        "arrow_schema": base64.b64encode(schema.serialize().to_pybytes()).decode(),
+                        "null_marker": null_marker,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            files[f"{name}_schema"] = schema_name
+        files[f"{name}_{format_name}"] = filename
+    files[name] = files[f"{name}_{formats[0]}"]
+    return files
+
+
+def read_archive_table(archive: ComparisonArchive, name: str) -> pd.DataFrame:
+    """Read current or legacy snapshot tables in their recorded data format."""
+    if name not in {"runs", "comparison"}:
+        raise ValueError("Unknown comparison archive table")
+    files = archive.manifest.get("files", {})
+    filename = files.get(name, files.get(f"{name}_parquet", f"{name}.parquet"))
+
+    def confined(filename: str) -> Path:
+        path = (archive.path / filename).resolve()
+        if archive.path.resolve() not in path.parents:
+            raise ValueError("Unsafe comparison archive table path")
+        return path
+
+    path = confined(filename)
+    if path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    if path.suffix == ".json":
+        return pd.read_json(path, orient="table")
+    if path.suffix == ".csv":
+        metadata = json.loads(confined(files[f"{name}_schema"]).read_text(encoding="utf-8"))
+        schema = pa.ipc.read_schema(pa.BufferReader(base64.b64decode(metadata["arrow_schema"])))
+        return arrow_csv.read_csv(
+            path,
+            convert_options=arrow_csv.ConvertOptions(
+                column_types=schema,
+                null_values=[metadata["null_marker"]],
+                strings_can_be_null=True,
+            ),
+        ).to_pandas()
+    raise ValueError("Unsupported comparison archive table format")
 
 
 def _safe_name(value: str) -> str:
@@ -167,8 +258,11 @@ def create_comparison_archive(
     gate_results_xml: str | None = None,
     gate_summary: dict[str, Any] | None = None,
     created_at: datetime | None = None,
+    archive_format: str = "tar.gz",
+    data_format: str = "parquet",
 ) -> ComparisonArchive:
     """Atomically write an immutable comparison archive and return its identity."""
+    formats = ArchiveOptions(archive_format, data_format)
     artifact_limits = artifact_limits or ArtifactLimits()
     gate_values = (gate_policy_text, gate_results_xml, gate_summary)
     if any(value is not None for value in gate_values) and not all(value is not None for value in gate_values):
@@ -203,10 +297,9 @@ def create_comparison_archive(
         "metrics": list(metrics),
         "parameters": parameters or {},
         "artifacts": [],
+        "archive_format": formats.archive_format,
+        "data_format": formats.data_format,
         "files": {
-            "runs": "runs.parquet",
-            "comparison_csv": "comparison.csv",
-            "comparison_parquet": "comparison.parquet",
             "report": "report.html",
             "checksums": "checksums.sha256",
         },
@@ -243,9 +336,8 @@ def create_comparison_archive(
             manifest["artifacts"].append(
                 {"run_uid": str(run_uid), "source": str(source), "path": relative_destination.as_posix()}
             )
-        recorded_runs.to_parquet(temporary / "runs.parquet", index=False)
-        comparison.to_csv(temporary / "comparison.csv", index=False)
-        comparison.to_parquet(temporary / "comparison.parquet", index=False)
+        manifest["files"].update(_write_archive_table(recorded_runs, temporary, "runs", formats.data_format))
+        manifest["files"].update(_write_archive_table(comparison, temporary, "comparison", formats.data_format))
         if gate_policy_text is not None and gate_results_xml is not None:
             (temporary / "gate-policy.toml").write_text(gate_policy_text, encoding="utf-8")
             (temporary / "gate-results.xml").write_text(gate_results_xml, encoding="utf-8")
@@ -351,12 +443,23 @@ def verify_comparison_archive(archive: ComparisonArchive) -> list[str]:
     return failures
 
 
-def comparison_archive_zip(archive: ComparisonArchive) -> bytes:
-    """Return an archive directory as a portable ZIP file."""
+def comparison_archive_bytes(archive: ComparisonArchive, archive_format: str | None = None) -> bytes:
+    """Package a saved snapshot as tar.gz by default, with ZIP also available."""
+    archive_format = archive_format or archive.manifest.get("archive_format", "tar.gz")
+    ArchiveOptions(archive_format=archive_format)
     buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as output:
-        for path in sorted(archive.path.rglob("*")):
-            if path.is_file():
-                relative_path = path.relative_to(archive.path)
-                output.write(path, arcname=str(Path(archive.path.name) / relative_path))
+    paths = sorted(path for path in archive.path.rglob("*") if path.is_file())
+    if archive_format == "zip":
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as output:
+            for path in paths:
+                output.write(path, arcname=str(Path(archive.path.name) / path.relative_to(archive.path)))
+    else:
+        with tarfile.open(fileobj=buffer, mode="w:gz") as output:
+            for path in paths:
+                output.add(path, arcname=str(Path(archive.path.name) / path.relative_to(archive.path)), recursive=False)
     return buffer.getvalue()
+
+
+def comparison_archive_zip(archive: ComparisonArchive) -> bytes:
+    """Return a ZIP for callers explicitly requesting the legacy format."""
+    return comparison_archive_bytes(archive, "zip")
