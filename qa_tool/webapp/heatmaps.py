@@ -12,6 +12,7 @@ from packaging.version import InvalidVersion, Version
 from qa_tool.core.gates import GatePolicy
 from qa_tool.core.heatmaps import coverage_cells, regression_cells, stability_cells
 from qa_tool.core.policies import policy_files, read_policy_revision
+from qa_tool.webapp.sharing import shared_key
 
 
 def version_order(values: pd.Series) -> list[str]:
@@ -35,7 +36,11 @@ def select_heatmap_policy(settings: dict[str, Any], key: str) -> GatePolicy | No
         if not paths:
             st.info("Save a policy in Regression Policies to enable policy-based heatmaps.")
             return None
-        chosen = st.selectbox("Regression policy revision", [path.name for path in paths], key=key)
+        chosen = st.selectbox(
+            "Regression policy revision",
+            [path.name for path in paths],
+            key=shared_key(key, [path.name for path in paths]),
+        )
         return read_policy_revision(root, chosen)
     except (OSError, ValueError) as error:
         st.warning(f"Could not load regression policy: {error}")
@@ -128,10 +133,19 @@ def show_model_evidence(
         if runs.empty:
             st.info("No runs match the current filters.")
             return
-        mode = st.radio("Heatmap", ["Coverage", "Policy stability"], horizontal=True, key=f"{key}_mode")
+        mode = st.radio(
+            "Heatmap",
+            ["Coverage", "Policy stability"],
+            horizontal=True,
+            key=shared_key(f"{key}_mode", ["Coverage", "Policy stability"]),
+        )
         versions = version_order(runs["version"])
         shown_versions = st.multiselect(
-            "Versions to display", versions, default=versions[-20:], max_selections=50, key=f"{key}_versions"
+            "Versions to display",
+            versions,
+            default=versions[-20:],
+            max_selections=50,
+            key=shared_key(f"{key}_versions", versions, kind="multi"),
         )
         if not shown_versions:
             st.info("Choose at least one version to display.")
@@ -142,7 +156,9 @@ def show_model_evidence(
             st.info("No models are available in this selection.")
             return
         if mode == "Coverage":
-            metric = st.selectbox("Count", ["All runs", *metrics], key=f"{key}_metric")
+            metric = st.selectbox(
+                "Count", ["All runs", *metrics], key=shared_key(f"{key}_metric", ["All runs", *metrics])
+            )
             cells = coverage_cells(shown, None if metric == "All runs" else metric)
             matrix = (
                 cells.pivot(index="model", columns="version", values="valid")
@@ -168,13 +184,13 @@ def show_model_evidence(
             policy = select_heatmap_policy(settings, f"{key}_policy")
             if policy is None:
                 return
-            reference = st.selectbox("Reference version", versions, key=f"{key}_reference")
+            reference = st.selectbox("Reference version", versions, key=shared_key(f"{key}_reference", versions))
             minimum = st.number_input(
                 "Minimum valid runs per model, version and parameter",
                 min_value=1,
                 value=3,
                 step=1,
-                key=f"{key}_minimum",
+                key=shared_key(f"{key}_minimum", kind="number", minimum=1),
             )
             cells = stability_cells(
                 runs[runs["version"].astype(str).isin([reference, *shown_versions])], policy, reference, int(minimum)

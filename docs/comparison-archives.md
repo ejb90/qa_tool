@@ -127,3 +127,28 @@ The `created_by` field comes from `getpass.getuser()`, which uses the account ru
 !!! warning "Archive writes"
 
     The web process needs write access to `[archive].save_path` and read access to each `[archive].search_paths` entry. In Docker or another container runtime, mount those paths on persistent storage; otherwise local snapshots disappear with the container.
+
+## Share the current interactive view
+
+**Models**, **Versions**, **Compare Versions**, **Compare Collection**, and
+**Compare Run** update the browser address automatically as you change their
+selections. Copy that address to share the view; no save button is required.
+The URL contains the tab and a short `selection` ID. Opening it in another
+browser restores the shared filters, selected metrics, comparison choices,
+collection names and rules, and the available chart controls. Run comparisons
+record UIDs so row reordering does not select different runs.
+
+These links calculate results from the **current database**. Save a comparison
+snapshot when you need to preserve the original inputs and calculated results.
+If a linked selection has disappeared from the database, the app warns that
+it has reset unavailable choices. Missing or unreadable links also produce a
+warning rather than silently claiming that the requested view was restored.
+
+View settings are small JSON records under `[archive].save_path/view-links/`;
+identical settings reuse an ID. Existing records are also discovered under
+`view-links/` in `[archive].search_paths`. Recipients need access to the same
+app and saved view storage. Keep this directory on persistent shared storage
+across restarts, redeployments, and replicas. Local ephemeral deployments,
+including a demo without persistent storage, may lose these links on restart.
+Only selections are stored in these records; run data and artifacts remain
+in the database and artifact store.

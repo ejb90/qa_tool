@@ -14,6 +14,7 @@ from qa_tool.webapp.compare import build_collection_comparison, build_collection
 from qa_tool.webapp.data import dataframe_to_csv
 from qa_tool.webapp.exports import export_name, show_comparison_archive_controls
 from qa_tool.webapp.heatmaps import show_comparison_heatmap
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.styling import select_comparison_color_scheme, styled_comparison_table
 from qa_tool.webapp.views.common import show_comparison_cdf_plot
 
@@ -90,7 +91,7 @@ def select_datetime_collection(
         value=(min_date, max_date),
         min_value=min_date,
         max_value=max_date,
-        key=f"{prefix}_date_window",
+        key=shared_key(f"{prefix}_date_window", kind="dates", minimum=min_date, maximum=max_date),
     )
     if len(selected_range) != 2:
         return f"{label} {field}", filtered.iloc[0:0].copy()
@@ -102,7 +103,7 @@ def select_datetime_collection(
     collection_name = st.text_input(
         f"{label} name",
         value=default_name,
-        key=f"{prefix}_date_name",
+        key=shared_key(f"{prefix}_date_name", kind="text"),
     )
     return collection_name, selected_runs
 
@@ -119,14 +120,14 @@ def select_bool_collection(
         f"{label} values",
         values,
         default=values[:1],
-        key=f"{prefix}_bool_values",
+        key=shared_key(f"{prefix}_bool_values", values, kind="multi"),
     )
     selected_runs = filtered[filtered[field].isin(selected_values)].copy()
     default_name = compact_collection_label(field, "is", selected_values)
     collection_name = st.text_input(
         f"{label} name",
         value=default_name,
-        key=f"{prefix}_bool_name",
+        key=shared_key(f"{prefix}_bool_name", kind="text"),
     )
     return collection_name, selected_runs
 
@@ -174,14 +175,14 @@ def select_string_collection(
             f"{label} values",
             value_options,
             default=default_values,
-            key=f"{prefix}_exact_values",
+            key=shared_key(f"{prefix}_exact_values", value_options, kind="multi"),
         )
         default_name = compact_collection_label(field, "is", selected_values)
     elif match_mode in {"Starts with", "Contains", "Regex"}:
         free_text = st.text_input(
             f"{label} match text",
             value="",
-            key=f"{prefix}_match_text",
+            key=shared_key(f"{prefix}_match_text", kind="text"),
         )
         default_name = compact_collection_label(field, match_mode.lower(), [free_text])
     else:
@@ -197,7 +198,7 @@ def select_string_collection(
     collection_name = st.text_input(
         f"{label} name",
         value=default_name,
-        key=f"{prefix}_string_name",
+        key=shared_key(f"{prefix}_string_name", kind="text"),
     )
     return collection_name, selected_runs
 
@@ -271,7 +272,7 @@ def show_collection_comparison_result(
     selected_metric = st.selectbox(
         "Difference metric",
         metrics,
-        key=f"{key_prefix}_delta_metric",
+        key=shared_key(f"{key_prefix}_delta_metric", metrics),
     )
     difference_column = f"percent_difference_{selected_metric}"
     uncertainty_column = f"percent_uncertainty_{selected_metric}"
@@ -363,7 +364,7 @@ def show_compare_collection(
     selected_field = st.selectbox(
         "Collection parameter",
         parameter_columns,
-        key="compare_collection_parameter",
+        key=shared_key("compare_collection_parameter", parameter_columns),
     )
     match_mode = "Exact values"
     if not pd.api.types.is_datetime64_any_dtype(filtered[selected_field]) and not pd.api.types.is_bool_dtype(
@@ -372,7 +373,9 @@ def show_compare_collection(
         match_mode = st.selectbox(
             "Match",
             ["Exact values", "Starts with", "Contains", "Regex", "Non-empty"],
-            key="compare_collection_match_mode",
+            key=shared_key(
+                "compare_collection_match_mode", ["Exact values", "Starts with", "Contains", "Regex", "Non-empty"]
+            ),
         )
 
     collection_columns = st.columns(2)

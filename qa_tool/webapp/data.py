@@ -18,6 +18,7 @@ from qa_tool.core.queries import load_runs as core_load_runs
 from qa_tool.core.queries import metric_columns as core_metric_columns
 from qa_tool.core.queries import normalize_run_columns as core_normalize_run_columns
 from qa_tool.webapp.settings import configured_metrics
+from qa_tool.webapp.sharing import shared_key
 
 DEFAULT_DATABASE_CACHE_TTL_SECONDS = 60
 DATABASE_CACHE_MAX_ENTRIES = 8
@@ -487,16 +488,19 @@ def select_run_filters(
             "Models",
             list(options.models),
             default=list(options.models),
+            key=shared_key("shared_models", list(options.models), kind="multi"),
         )
         versions = st.multiselect(
             "Versions",
             sorted(options.versions, key=Version),
             default=sorted(options.versions, key=Version),
+            key=shared_key("shared_versions", sorted(options.versions, key=Version), kind="multi"),
         )
         selected_metrics = st.multiselect(
             "Table metrics",
             metrics,
             default=configured_metrics(defaults["table_metrics"], metrics, metrics),
+            key=shared_key("shared_metrics", metrics, kind="multi"),
         )
 
         date_range = st.date_input(
@@ -504,6 +508,7 @@ def select_run_filters(
             value=(options.min_date, options.max_date),
             min_value=options.min_date,
             max_value=options.max_date,
+            key=shared_key("shared_dates", kind="dates", minimum=options.min_date, maximum=options.max_date),
         )
     start_date, end_date = date_range if len(date_range) == 2 else (None, None)
     return RunFilters(tuple(models), tuple(versions), start_date, end_date), selected_metrics

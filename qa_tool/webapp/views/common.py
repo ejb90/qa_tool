@@ -9,6 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 from qa_tool.core.queries import model_mean_cdf_data
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.styling import styled_comparison_table
 
 
@@ -39,7 +40,7 @@ def show_comparison_cdf_plot(
     selected_metric = st.selectbox(
         "CDF comparison metric",
         metrics,
-        key=f"{key_prefix}_cdf_metric",
+        key=shared_key(f"{key_prefix}_cdf_metric", metrics),
     )
 
     if null_runs.empty or test_runs.empty:

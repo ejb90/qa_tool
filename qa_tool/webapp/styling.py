@@ -8,6 +8,8 @@ import pandas as pd
 import streamlit as st
 from pandas.io.formats.style import Styler
 
+from qa_tool.webapp.sharing import shared_key
+
 COMPARISON_COLOR_SCHEMES = {
     "Red / blue": {
         "negative": (31, 119, 180),
@@ -54,7 +56,7 @@ def select_comparison_color_scheme(key: str) -> str:
         "Cell colours",
         ["Red / blue", "Blue / orange", "Purple / green", "Off"],
         index=0,
-        key=key,
+        key=shared_key(key, ["Red / blue", "Blue / orange", "Purple / green", "Off"]),
     )
 
 

@@ -12,6 +12,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from qa_tool.webapp.sharing import shared_view
+
 # Streamlit executes an app file with its directory on sys.path. Add the
 # directory containing the qa_tool package too, so direct file execution works
 # both from a repository checkout and from an installed distribution.
@@ -182,6 +184,8 @@ def main(settings_path: str | Path | None = None) -> None:
         del st.query_params["comparison"]
     if active_key != "run_detail" and requested_view == active_key and "run" in st.query_params:
         del st.query_params["run"]
+    if active_key != requested_view:
+        st.query_params.pop("selection", None)
     enabled_tab_labels = [(key, label) for key, label in enabled_tabs if key != "overview"]
 
     if active_key == "saved_comparisons":
@@ -215,183 +219,186 @@ def main(settings_path: str | Path | None = None) -> None:
             show_navigation_cards(enabled_tab_labels, "main_tabs")
         return
 
-    database_columns = settings["database"].get("columns", {})
-    model_column = database_columns.get("model", "model")
-    version_column = database_columns.get("version", "version")
-    try:
-        schema = load_run_schema(
-            str(db_path),
-            model_column,
-            version_column,
-            revision,
-            cache_generation,
-        )
-        if active_key in {"whats_new", "trends"}:
-            with active_tab:
-                if active_key == "whats_new":
-                    show_whats_new(settings, revision, cache_generation, schema, max_query_rows)
-                else:
-                    show_trends(settings, revision, cache_generation, schema)
-            return
-        filter_options = load_run_filter_options(
-            str(db_path),
-            model_column,
-            version_column,
-            revision,
-            cache_generation,
-        )
-    except Exception as error:
-        st.error(f"Could not load database: {error}")
-        return
-
-    metrics = list(schema.metrics)
-    filters, metrics = select_run_filters(filter_options, metrics, settings)
-    if active_key in {"regression_policies", "outliers"}:
-        metrics = list(schema.metrics)
-    if active_key == "outliers":
-        with active_tab:
-            if not filters.models or not filters.versions:
-                st.info("Select models and versions in the shared filters first.")
+    with shared_view(settings, active_key):
+        database_columns = settings["database"].get("columns", {})
+        model_column = database_columns.get("model", "model")
+        version_column = database_columns.get("version", "version")
+        try:
+            schema = load_run_schema(
+                str(db_path),
+                model_column,
+                version_column,
+                revision,
+                cache_generation,
+            )
+            if active_key in {"whats_new", "trends"}:
+                with active_tab:
+                    if active_key == "whats_new":
+                        show_whats_new(settings, revision, cache_generation, schema, max_query_rows)
+                    else:
+                        show_trends(settings, revision, cache_generation, schema)
                 return
-            requested_peer = (st.query_params.get("model"), st.query_params.get("version"))
-            if requested_peer != st.session_state.get("_outlier_link_target"):
-                for value, options, widget in (
-                    (requested_peer[0], filters.models, "outlier_model"),
-                    (requested_peer[1], filters.versions, "outlier_version"),
-                ):
-                    if value is not None:
-                        if value in options:
-                            st.session_state[widget] = value
-                        else:
-                            st.warning(f"Linked peer value `{value}` is unavailable in the shared filters.")
-            model = st.selectbox("Peer model", filters.models, key="outlier_model")
-            version = st.selectbox("Peer version", filters.versions, key="outlier_version")
-            st.query_params["model"] = str(model)
-            st.query_params["version"] = str(version)
-            st.session_state["_outlier_link_target"] = (str(model), str(version))
-        filters = replace(filters, models=(model,), versions=(version,))
-    if active_key == "run_detail" and st.query_params.get("run"):
-        filters = RunFilters(uid=st.query_params["run"])
-        metrics = list(schema.metrics)
-    try:
-        statistics = load_run_statistics(
-            str(db_path),
-            model_column,
-            version_column,
-            revision,
-            cache_generation,
-            filters,
-            tuple(metrics),
-        )
-    except Exception as error:
-        st.error(f"Could not summarize database: {error}")
-        return
+            filter_options = load_run_filter_options(
+                str(db_path),
+                model_column,
+                version_column,
+                revision,
+                cache_generation,
+            )
+        except Exception as error:
+            st.error(f"Could not load database: {error}")
+            return
 
-    with active_tab:
-        if active_key == "all_runs":
-            stored_summary = load_run_summary(str(db_path), revision, cache_generation)
-            if stored_summary is not None:
-                st.subheader("Database summary")
-                st.caption("Saved statistics for the whole database, independent of the current filters.")
-                show_stored_summary(stored_summary)
-            st.subheader("Filtered run summary")
-            show_tab_summary(pd.DataFrame(), settings, "all_runs", metrics, statistics)
-            show_all_runs(
+        metrics = list(schema.metrics)
+        filters, metrics = select_run_filters(filter_options, metrics, settings)
+        if active_key in {"regression_policies", "outliers"}:
+            metrics = list(schema.metrics)
+        if active_key == "outliers":
+            with active_tab:
+                if not filters.models or not filters.versions:
+                    st.info("Select models and versions in the shared filters first.")
+                    return
+                requested_peer = (st.query_params.get("model"), st.query_params.get("version"))
+                if requested_peer != st.session_state.get("_outlier_link_target"):
+                    for value, options, widget in (
+                        (requested_peer[0], filters.models, "outlier_model"),
+                        (requested_peer[1], filters.versions, "outlier_version"),
+                    ):
+                        if value is not None:
+                            if value in options:
+                                st.session_state[widget] = value
+                            else:
+                                st.warning(f"Linked peer value `{value}` is unavailable in the shared filters.")
+                model = st.selectbox("Peer model", filters.models, key="outlier_model")
+                version = st.selectbox("Peer version", filters.versions, key="outlier_version")
+                st.query_params["model"] = str(model)
+                st.query_params["version"] = str(version)
+                st.session_state["_outlier_link_target"] = (str(model), str(version))
+            filters = replace(filters, models=(model,), versions=(version,))
+        if active_key == "run_detail" and st.query_params.get("run"):
+            filters = RunFilters(uid=st.query_params["run"])
+            metrics = list(schema.metrics)
+        try:
+            statistics = load_run_statistics(
                 str(db_path),
                 model_column,
                 version_column,
                 revision,
                 cache_generation,
                 filters,
-                schema,
-                settings,
+                tuple(metrics),
             )
+        except Exception as error:
+            st.error(f"Could not summarize database: {error}")
             return
 
-    base_columns = ["uid", "name", "model", "version", "date"]
-    view_columns = {
-        "versions": ["modified"],
-        "models": ["modified"],
-        "outliers": ["modified"],
-        "compare_run": ["artifact"],
-        "run_detail": ["artifact"],
-    }.get(active_key, [])
-    if active_key in {"compare_collection", "regression_policies"}:
-        view_columns = [column for column in schema.columns if column not in schema.metrics]
-    if active_key in {"models", "versions", "compare_versions", "compare_collection"}:
-        view_columns = [*view_columns, *schema.metrics]
-    projected_columns = tuple(
-        dict.fromkeys(column for column in [*base_columns, *view_columns, *metrics] if column in schema.columns)
-    )
-    try:
-        matching_rows = count_runs(
-            str(db_path),
-            model_column,
-            version_column,
-            revision,
-            cache_generation,
-            filters,
-        )
-        filtered = load_runs(
-            str(db_path),
-            model_column,
-            version_column,
-            revision,
-            cache_generation,
-            projected_columns,
-            filters,
-            max_query_rows,
-        )
-    except Exception as error:
-        st.error(f"Could not query database: {error}")
-        return
-    if matching_rows > max_query_rows:
-        st.warning(
-            f"This view is using the {max_query_rows:,} most recent of {matching_rows:,} matching runs. "
-            "Narrow the shared filters to analyse the complete selection."
-        )
+        with active_tab:
+            if active_key == "all_runs":
+                stored_summary = load_run_summary(str(db_path), revision, cache_generation)
+                if stored_summary is not None:
+                    st.subheader("Database summary")
+                    st.caption("Saved statistics for the whole database, independent of the current filters.")
+                    show_stored_summary(stored_summary)
+                st.subheader("Filtered run summary")
+                show_tab_summary(pd.DataFrame(), settings, "all_runs", metrics, statistics)
+                show_all_runs(
+                    str(db_path),
+                    model_column,
+                    version_column,
+                    revision,
+                    cache_generation,
+                    filters,
+                    schema,
+                    settings,
+                )
+                return
 
-    with active_tab:
-        if active_key == "versions":
-            show_versions_tab(
-                filtered,
-                settings,
-                metrics,
-                plot_height,
-                evidence_metrics=list(schema.metrics),
-                complete_selection=matching_rows <= max_query_rows,
+        base_columns = ["uid", "name", "model", "version", "date"]
+        view_columns = {
+            "versions": ["modified"],
+            "models": ["modified"],
+            "outliers": ["modified"],
+            "compare_run": ["artifact"],
+            "run_detail": ["artifact"],
+        }.get(active_key, [])
+        if active_key in {"compare_collection", "regression_policies"}:
+            view_columns = [column for column in schema.columns if column not in schema.metrics]
+        if active_key in {"models", "versions", "compare_versions", "compare_collection"}:
+            view_columns = [*view_columns, *schema.metrics]
+        projected_columns = tuple(
+            dict.fromkeys(column for column in [*base_columns, *view_columns, *metrics] if column in schema.columns)
+        )
+        try:
+            matching_rows = count_runs(
+                str(db_path),
+                model_column,
+                version_column,
+                revision,
+                cache_generation,
+                filters,
             )
-        elif active_key == "models":
-            show_models_tab(
-                filtered,
-                settings,
-                metrics,
-                plot_height,
-                evidence_metrics=list(schema.metrics),
-                complete_selection=matching_rows <= max_query_rows,
+            filtered = load_runs(
+                str(db_path),
+                model_column,
+                version_column,
+                revision,
+                cache_generation,
+                projected_columns,
+                filters,
+                max_query_rows,
             )
-        elif active_key == "compare_versions":
-            show_tab_summary(filtered, settings, "compare_versions", metrics, statistics)
-            show_version_comparison(
-                filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
+        except Exception as error:
+            st.error(f"Could not query database: {error}")
+            return
+        if matching_rows > max_query_rows:
+            st.warning(
+                f"This view is using the {max_query_rows:,} most recent of {matching_rows:,} matching runs. "
+                "Narrow the shared filters to analyse the complete selection."
             )
-        elif active_key == "compare_collection":
-            show_tab_summary(filtered, settings, "compare_collection", metrics, statistics)
-            show_compare_collection(
-                filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
-            )
-        elif active_key == "regression_policies":
-            show_regression_policies(filtered, settings, metrics, complete_selection=matching_rows <= max_query_rows)
-        elif active_key == "outliers":
-            show_outlier_runs(filtered, metrics, complete_selection=matching_rows <= max_query_rows)
-        elif active_key == "compare_run":
-            show_compare_run(filtered, settings, metrics, plot_height)
-        elif active_key == "pie_charts":
-            show_tab_summary(filtered, settings, "pie_charts", metrics, statistics)
-            show_pie_charts(filtered, metrics, plot_height)
-        elif active_key == "run_detail":
-            show_tab_summary(filtered, settings, "run_detail", metrics, statistics)
-            show_run_detail(filtered, settings, allow_unsafe_pickle=app_options.allow_unsafe_pickle)
+
+        with active_tab:
+            if active_key == "versions":
+                show_versions_tab(
+                    filtered,
+                    settings,
+                    metrics,
+                    plot_height,
+                    evidence_metrics=list(schema.metrics),
+                    complete_selection=matching_rows <= max_query_rows,
+                )
+            elif active_key == "models":
+                show_models_tab(
+                    filtered,
+                    settings,
+                    metrics,
+                    plot_height,
+                    evidence_metrics=list(schema.metrics),
+                    complete_selection=matching_rows <= max_query_rows,
+                )
+            elif active_key == "compare_versions":
+                show_tab_summary(filtered, settings, "compare_versions", metrics, statistics)
+                show_version_comparison(
+                    filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
+                )
+            elif active_key == "compare_collection":
+                show_tab_summary(filtered, settings, "compare_collection", metrics, statistics)
+                show_compare_collection(
+                    filtered, settings, metrics, plot_height, complete_selection=matching_rows <= max_query_rows
+                )
+            elif active_key == "regression_policies":
+                show_regression_policies(
+                    filtered, settings, metrics, complete_selection=matching_rows <= max_query_rows
+                )
+            elif active_key == "outliers":
+                show_outlier_runs(filtered, metrics, complete_selection=matching_rows <= max_query_rows)
+            elif active_key == "compare_run":
+                show_compare_run(filtered, settings, metrics, plot_height)
+            elif active_key == "pie_charts":
+                show_tab_summary(filtered, settings, "pie_charts", metrics, statistics)
+                show_pie_charts(filtered, metrics, plot_height)
+            elif active_key == "run_detail":
+                show_tab_summary(filtered, settings, "run_detail", metrics, statistics)
+                show_run_detail(filtered, settings, allow_unsafe_pickle=app_options.allow_unsafe_pickle)
 
 
 if __name__ == "__main__":

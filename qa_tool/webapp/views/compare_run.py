@@ -18,6 +18,7 @@ from qa_tool.webapp.artifacts import (
 )
 from qa_tool.webapp.compare import build_run_scalar_comparison
 from qa_tool.webapp.exports import show_comparison_archive_controls
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.styling import select_comparison_color_scheme, styled_comparison_table
 
 
@@ -40,8 +41,12 @@ def show_compare_run(
         key=lambda column: column.map(Version) if column.name == "version" else column,
     ).reset_index(drop=True)
     selector_columns = st.columns(2)
-    top_pasted_id = selector_columns[0].text_input("Paste top run UID or name", value="")
-    bottom_pasted_id = selector_columns[1].text_input("Paste bottom run UID or name", value="")
+    top_pasted_id = selector_columns[0].text_input(
+        "Paste top run UID or name", value="", key=shared_key("compare_run_top_text", kind="text")
+    )
+    bottom_pasted_id = selector_columns[1].text_input(
+        "Paste bottom run UID or name", value="", key=shared_key("compare_run_bottom_text", kind="text")
+    )
     top_matched_index = run_option_match_index(run_options, top_pasted_id)
     bottom_matched_index = run_option_match_index(run_options, bottom_pasted_id)
     if top_pasted_id and top_matched_index is None:
@@ -50,18 +55,20 @@ def show_compare_run(
         selector_columns[1].warning("No run matched that UID or name in the current filters.")
     top_index = selector_columns[0].selectbox(
         "Top run",
-        run_options.index,
+        run_options["uid"].tolist(),
         index=top_matched_index or 0,
-        format_func=lambda index: run_display_name(run_options.loc[index]),
+        format_func=lambda uid: run_display_name(run_options[run_options["uid"] == uid].iloc[0]),
+        key=shared_key("compare_run_top", run_options["uid"].tolist()),
     )
     bottom_index = selector_columns[1].selectbox(
         "Bottom run",
-        run_options.index,
-        index=bottom_matched_index or (1 if len(run_options) > 1 else 0),
-        format_func=lambda index: run_display_name(run_options.loc[index]),
+        run_options["uid"].tolist(),
+        index=bottom_matched_index if bottom_matched_index is not None else 1,
+        format_func=lambda uid: run_display_name(run_options[run_options["uid"] == uid].iloc[0]),
+        key=shared_key("compare_run_bottom", run_options["uid"].tolist()),
     )
-    top_run = run_options.loc[top_index]
-    bottom_run = run_options.loc[bottom_index]
+    top_run = run_options[run_options["uid"] == top_index].iloc[0]
+    bottom_run = run_options[run_options["uid"] == bottom_index].iloc[0]
     if top_run["uid"] == bottom_run["uid"]:
         st.info("Choose two different runs.")
         return

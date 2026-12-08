@@ -13,6 +13,7 @@ from qa_tool.webapp.compare import build_collection_metric_deltas, build_version
 from qa_tool.webapp.data import dataframe_to_csv
 from qa_tool.webapp.exports import export_name, show_comparison_archive_controls
 from qa_tool.webapp.heatmaps import show_comparison_heatmap
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.styling import select_comparison_color_scheme, styled_comparison_table
 from qa_tool.webapp.views.common import show_comparison_cdf_plot
 
@@ -37,14 +38,10 @@ def show_version_comparison(
 
     version_columns = st.columns(2)
     base_version = version_columns[0].selectbox(
-        "Null / base version",
-        versions,
-        index=0,
+        "Null / base version", versions, index=0, key=shared_key("compare_versions_base", versions)
     )
     new_version = version_columns[1].selectbox(
-        "Test version",
-        versions,
-        index=1,
+        "Test version", versions, index=1, key=shared_key("compare_versions_test", versions)
     )
 
     if base_version == new_version:
@@ -74,7 +71,9 @@ def show_version_comparison(
         hide_index=True,
     )
 
-    selected_metric = st.selectbox("Difference metric", metrics)
+    selected_metric = st.selectbox(
+        "Difference metric", metrics, key=shared_key("compare_versions_delta_metric", metrics)
+    )
     difference_column = f"percent_difference_{selected_metric}"
     uncertainty_column = f"percent_uncertainty_{selected_metric}"
     plot_data = comparison.sort_values(difference_column)

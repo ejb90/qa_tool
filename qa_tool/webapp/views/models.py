@@ -12,6 +12,7 @@ from packaging.version import Version
 from qa_tool.core.queries import aggregate_runs
 from qa_tool.webapp.exports import show_export_download
 from qa_tool.webapp.heatmaps import show_model_evidence
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.summaries import modified_filtered_runs, show_tab_summary
 from qa_tool.webapp.views.outliers import show_outlier_link
 
@@ -72,8 +73,12 @@ def show_model_version_plot(
     plot_height: int,
 ) -> dict[str, pd.DataFrame]:
     """Handle show model version plot."""
-    selected_model = st.selectbox("Plot model", sorted(filtered["model"].unique()))
-    selected_metric = st.selectbox("Model plot metric", metrics)
+    selected_model = st.selectbox(
+        "Plot model",
+        sorted(filtered["model"].unique()),
+        key=shared_key("models_plot_model", sorted(filtered["model"].unique())),
+    )
+    selected_metric = st.selectbox("Model plot metric", metrics, key=shared_key("models_plot_metric", metrics))
     model_data = filtered[filtered["model"] == selected_model]
 
     version_order = sorted(model_data["version"].unique(), key=Version)

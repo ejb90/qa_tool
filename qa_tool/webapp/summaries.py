@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from qa_tool.webapp.settings import configured_metrics
+from qa_tool.webapp.sharing import shared_key
 
 SUMMARY_AGGREGATIONS = {
     "mean": "Mean",
@@ -218,7 +219,7 @@ def modified_filtered_runs(filtered: pd.DataFrame, tab_key: str) -> pd.DataFrame
     include_modified = st.checkbox(
         "Include modified runs",
         value=False,
-        key=f"{tab_key}_include_modified_runs",
+        key=shared_key(f"{tab_key}_include_modified_runs", kind="bool"),
     )
     if include_modified:
         return filtered

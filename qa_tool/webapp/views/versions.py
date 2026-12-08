@@ -12,6 +12,7 @@ from packaging.version import Version
 from qa_tool.core.queries import aggregate_runs, model_mean_cdf_data
 from qa_tool.webapp.exports import show_export_download
 from qa_tool.webapp.heatmaps import show_model_evidence
+from qa_tool.webapp.sharing import shared_key
 from qa_tool.webapp.summaries import modified_filtered_runs, show_tab_summary
 from qa_tool.webapp.views.outliers import show_outlier_link
 
@@ -78,7 +79,7 @@ def show_version_plots(
         st.info("No runs match the current filters.")
         return {}
 
-    selected_metric = st.selectbox("Plot metric", metrics)
+    selected_metric = st.selectbox("Plot metric", metrics, key=shared_key("versions_plot_metric", metrics))
 
     version_order = sorted(filtered["version"].unique(), key=Version, reverse=True)
     plot_data = (
@@ -130,8 +131,8 @@ def show_version_cdf_plot(
 
     st.subheader("Cumulative Distribution")
     versions = sorted(filtered["version"].unique(), key=Version, reverse=True)
-    selected_version = st.selectbox("CDF version", versions)
-    selected_metric = st.selectbox("CDF metric", metrics)
+    selected_version = st.selectbox("CDF version", versions, key=shared_key("versions_cdf_version", versions))
+    selected_metric = st.selectbox("CDF metric", metrics, key=shared_key("versions_cdf_metric", metrics))
     version_runs = filtered[filtered["version"] == selected_version]
 
     if version_runs.empty:
