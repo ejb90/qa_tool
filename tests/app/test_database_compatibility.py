@@ -393,3 +393,17 @@ def test_overview_statistics_move_to_all_runs(tmp_path: Path, monkeypatch: pytes
     app.button(key="overview_nav_all_runs").click().run(timeout=10)
     assert not app.exception
     assert {"Run Count", "Model Count", "Mean Runtime"} <= {metric.label for metric in app.metric}
+
+
+def test_checkout_bootstrap_watches_core_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Live source updates must reload sibling core modules as well as web views."""
+    from streamlit.file_util import file_in_pythonpath
+
+    database_path = tmp_path / "runs.duckdb"
+    create_runs_database(database_path)
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    core_path = APP_PATH.parents[1] / "core" / "archive.py"
+    assert not file_in_pythonpath(str(core_path))
+    app = run_app(monkeypatch, write_settings(tmp_path, database_path))
+    assert not app.exception
+    assert file_in_pythonpath(str(core_path))

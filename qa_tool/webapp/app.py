@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -20,6 +21,12 @@ EXAMPLE_DATABASE = PROJECT_ROOT / "examples" / "runs.duckdb"
 NEW_EXAMPLE_DATABASE = PROJECT_ROOT / "examples" / "runs-new.duckdb"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+# Streamlit watches sibling source packages only when they are on PYTHONPATH.
+# Keep core modules in the reload set so a deployment cannot mix old and new APIs.
+if (PROJECT_ROOT / "pyproject.toml").is_file():
+    source_paths = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    if str(PROJECT_ROOT) not in source_paths:
+        os.environ["PYTHONPATH"] = os.pathsep.join([str(PROJECT_ROOT), *filter(None, source_paths)])
 
 from qa_tool.webapp.data import (  # noqa: E402
     DatabaseRevision,
