@@ -60,11 +60,11 @@ def show_navigation_cards(
     columns = st.columns(3)
     for index, (key, label) in enumerate(available_tabs):
         with columns[index % len(columns)], st.container(border=True):
-            st.markdown(f"#### {label}")
+            heading = f"{TAB_ICONS[key]} {label}" if key in TAB_ICONS else label
+            st.markdown(f"#### {heading}")
             st.caption(TAB_DESCRIPTIONS.get(key, ""))
             st.button(
                 f"Open {label}",
-                icon=TAB_ICONS.get(key),
                 key=f"overview_nav_{key}",
                 use_container_width=True,
                 on_click=lambda selected_label=label: st.session_state.__setitem__(
