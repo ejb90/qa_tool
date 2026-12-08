@@ -21,6 +21,22 @@ TOP_SUMMARY_LABELS = {
     "models": "Models",
 }
 
+TAB_ICONS = {
+    "whats_new": "✨",
+    "trends": "📈",
+    "all_runs": "🗃️",
+    "versions": "🏷️",
+    "models": "🧩",
+    "compare_versions": "🔀",
+    "compare_collection": "📚",
+    "compare_run": "⚖️",
+    "pie_charts": "🥧",
+    "run_detail": "🔎",
+    "saved_comparisons": "💾",
+    "regression_policies": "🛡️",
+    "outliers": "🎯",
+}
+
 TAB_DESCRIPTIONS = {
     "all_runs": "Search, filter, and inspect every run.",
     "versions": "See how results change between versions.",
@@ -48,6 +64,7 @@ def show_navigation_cards(
             st.caption(TAB_DESCRIPTIONS.get(key, ""))
             st.button(
                 f"Open {label}",
+                icon=TAB_ICONS.get(key),
                 key=f"overview_nav_{key}",
                 use_container_width=True,
                 on_click=lambda selected_label=label: st.session_state.__setitem__(
