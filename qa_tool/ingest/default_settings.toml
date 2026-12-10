@@ -18,7 +18,7 @@ required = ["uid", "model", "version", "date"]
 [input.types]
 # Optional authoritative DuckDB types for stored columns.
 # uid = "VARCHAR"
-# date = "TIMESTAMP"
+date = "TIMESTAMP"
 # score = "DOUBLE"
 
 [summary]

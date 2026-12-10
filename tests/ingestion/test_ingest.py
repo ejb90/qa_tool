@@ -69,7 +69,6 @@ def test_ingest_creates_runs_and_summary_tables(tmp_path: Path) -> None:
         "uid": "VARCHAR",
         "model": "VARCHAR",
         "version": "VARCHAR",
-        "date": "VARCHAR",
         "score": "DOUBLE",
         "passed": "BOOLEAN",
         "parameters": "VARCHAR",
@@ -364,8 +363,8 @@ def test_force_replaces_one_incomplete_run_with_complete_metadata(tmp_path: Path
 
     assert result["replaced"] is True
     with duckdb.connect(settings["database"]["path"], read_only=True) as database:
-        assert database.execute("SELECT uid, model, version, date, score FROM runs").fetchall() == [
-            ("run-1", "device-a", "v1", "2026-01-01", 2.0)
+        assert database.execute("SELECT uid, model, version, CAST(date AS VARCHAR), score FROM runs").fetchall() == [
+            ("run-1", "device-a", "v1", "2026-01-01 00:00:00", 2.0)
         ]
 
 
@@ -394,8 +393,8 @@ def test_clobber_replaces_complete_run_but_still_validates_replacement(tmp_path:
 
     assert result["replaced_rows"] == 2
     with duckdb.connect(settings["database"]["path"], read_only=True) as database:
-        assert database.execute("SELECT uid, model, version, date, score FROM runs").fetchall() == [
-            ("run-1", "device-b", "v2", "2026-01-02", 2.0)
+        assert database.execute("SELECT uid, model, version, CAST(date AS VARCHAR), score FROM runs").fetchall() == [
+            ("run-1", "device-b", "v2", "2026-01-02 00:00:00", 2.0)
         ]
 
 
@@ -516,7 +515,7 @@ def test_toml_settings_select_and_rename_json_keys(tmp_path: Path) -> None:
 
     with duckdb.connect(result["database"], read_only=True) as database:
         run_columns = {column[0] for column in database.execute("DESCRIBE runs").fetchall()}
-        assert run_columns == {"uid", "model", "score", "artifact"}
+        assert run_columns == {"uid", "model", "score", "artifact", "date"}
         assert database.execute("SELECT uid, model, score FROM runs").fetchone() == (
             "run-3",
             "device-c",
@@ -758,3 +757,93 @@ def test_cli_database_option_overrides_toml_destination(
     assert not configured_database.exists()
     with duckdb.connect(str(override_database), read_only=True) as database:
         assert database.execute("SELECT uid FROM runs").fetchone() == ("run-7",)
+
+
+def test_external_archive_metadata_and_dict_api(tmp_path: Path) -> None:
+    """External metadata and dictionaries work with archive artifacts."""
+    settings = temporary_settings(tmp_path)
+    archive = write_archive(tmp_path, "artifacts.tar.gz", {"results.json": b"{}"})
+    external = tmp_path / "external.json"
+    external.write_text(json.dumps({"uid": "external", "date": "2026-01-01"}))
+    ingest_run(archive, external, settings)
+    ingest_run(archive, {"uid": "dict", "date": "2026-01-02"}, settings)
+    with duckdb.connect(settings["database"]["path"], read_only=True) as db:
+        assert db.execute("SELECT uid FROM runs ORDER BY uid").fetchall() == [("dict",), ("external",)]
+        assert {row[0]: row[1] for row in db.execute("DESCRIBE runs").fetchall()}["date"] == "TIMESTAMP"
+
+
+def test_legacy_text_dates_migrate_transactionally(tmp_path: Path) -> None:
+    """Valid legacy text dates are converted without losing rows."""
+    settings = temporary_settings(tmp_path)
+    with duckdb.connect(settings["database"]["path"]) as db:
+        db.execute("CREATE TABLE runs (uid VARCHAR, date VARCHAR)")
+        db.execute("INSERT INTO runs VALUES ('old', '2025-01-01')")
+    artifact = write_artifact(tmp_path, "new", {"uid": "new", "date": "2026-01-01"})
+    ingest_run(artifact, None, settings)
+    with duckdb.connect(settings["database"]["path"], read_only=True) as db:
+        assert {row[0]: row[1] for row in db.execute("DESCRIBE runs").fetchall()}["date"] == "TIMESTAMP"
+        assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (2,)
+
+
+def test_batch_ingestion_evolves_schema_and_refreshes_summary_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Batches keep per-row schema behavior while refreshing after the complete transaction."""
+    from qa_tool.ingest import core, ingest_runs
+
+    settings = temporary_settings(tmp_path)
+    artifact = tmp_path / "artifacts"
+    artifact.mkdir()
+    refreshes = []
+    original_refresh = core.refresh_summary
+
+    def record_refresh(connection: duckdb.DuckDBPyConnection, config: dict[str, object]) -> None:
+        refreshes.append(1)
+        original_refresh(connection, config)
+
+    monkeypatch.setattr(core, "refresh_summary", record_refresh)
+    results = ingest_runs(
+        [(artifact, {"uid": "a", "score": 1}), (artifact, {"uid": "b", "score": 2.5, "extra": "x"})],
+        settings,
+    )
+    assert len(results) == 2
+    assert refreshes == [1]
+    with duckdb.connect(settings["database"]["path"], read_only=True) as db:
+        assert db.execute("SELECT uid, score, extra FROM runs ORDER BY uid").fetchall() == [
+            ("a", 1.0, None),
+            ("b", 2.5, "x"),
+        ]
+        assert db.execute("SELECT run_count, mean_score FROM run_summary").fetchone() == (2, 1.75)
+
+
+def test_batch_failure_rolls_back_rows_schema_and_summary(tmp_path: Path) -> None:
+    """A duplicate inside a batch leaves existing data and its summary unchanged."""
+    from qa_tool.ingest import ingest_runs
+
+    settings = temporary_settings(tmp_path)
+    artifact = tmp_path / "artifacts"
+    artifact.mkdir()
+    ingest_run(artifact, {"uid": "existing", "score": 1}, settings)
+    with pytest.raises(ValueError, match="already exists"):
+        ingest_runs([(artifact, {"uid": "new", "extra": 3}), (artifact, {"uid": "existing"})], settings)
+    with duckdb.connect(settings["database"]["path"], read_only=True) as db:
+        assert db.execute("SELECT uid FROM runs").fetchall() == [("existing",)]
+        assert "extra" not in {row[0] for row in db.execute("DESCRIBE runs").fetchall()}
+        assert db.execute("SELECT run_count FROM run_summary").fetchone() == (1,)
+
+
+def test_batch_generator_and_clobber_follow_input_order(tmp_path: Path) -> None:
+    """Clobber applies to earlier entries in the same generator as well as stored rows."""
+    from qa_tool.ingest import ingest_runs
+
+    settings = temporary_settings(tmp_path)
+    artifact = tmp_path / "artifacts"
+    artifact.mkdir()
+    assert ingest_runs(iter(()), settings) == []
+    assert not Path(settings["database"]["path"]).exists()
+    runs = ((artifact, {"uid": "same", "score": value}) for value in (1, 2))
+    results = ingest_runs(runs, settings, clobber=True)
+    assert [result["replaced"] for result in results] == [False, True]
+    with duckdb.connect(settings["database"]["path"], read_only=True) as db:
+        assert db.execute("SELECT score FROM runs").fetchall() == [(2,)]
+        assert db.execute("SELECT run_count FROM run_summary").fetchone() == (1,)

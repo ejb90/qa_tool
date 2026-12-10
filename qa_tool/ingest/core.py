@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import tarfile
+from collections.abc import Iterable
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -300,6 +302,8 @@ def reconciled_column_type(
     if configured_type is not None and existing != configured_type:
         if type_starts_with(existing, INTEGER_TYPE_PREFIXES) and configured_type == "DOUBLE":
             existing = "DOUBLE"
+        elif column == "date" and existing == "VARCHAR" and configured_type == "TIMESTAMP":
+            existing = "TIMESTAMP"
         else:
             raise ValueError(
                 f"Column `{column}` has type {existing_type}, but ingestion settings require {configured_type}"
@@ -459,70 +463,109 @@ def refresh_summary(
     )
 
 
+def _prepare_row(
+    artifact_dir: str | Path,
+    metadata_path: str | Path | dict[str, Any] | None,
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Read and validate one input before it is added to a transaction."""
+    artifact_path = Path(artifact_dir)
+    if isinstance(metadata_path, dict):
+        if not (artifact_path.is_dir() or (artifact_path.is_file() and is_tar_archive(artifact_path))):
+            raise ValueError(f"Artifact path does not exist or is not a supported archive: {artifact_path}")
+        metadata = metadata_path
+    elif artifact_path.is_dir():
+        metadata = read_directory_metadata(artifact_path, metadata_path)
+    elif artifact_path.is_file() and is_tar_archive(artifact_path):
+        metadata = (
+            read_directory_metadata(artifact_path, metadata_path)
+            if metadata_path is not None and Path(metadata_path).is_file()
+            else read_archive_metadata(artifact_path, metadata_path)
+        )
+    elif artifact_path.is_file():
+        raise ValueError(f"Artifact file must be a .tar, .tar.gz, or .tgz archive: {artifact_path}")
+    else:
+        raise ValueError(f"Artifact path does not exist: {artifact_path}")
+    row = metadata_row(artifact_path, metadata, settings)
+    validate_required_values(row, required_columns(settings))
+    return row
+
+
+def ingest_runs(
+    runs: Iterable[tuple[str | Path, str | Path | dict[str, Any] | None]],
+    settings: dict[str, Any],
+    *,
+    force: bool = False,
+    clobber: bool = False,
+) -> list[dict[str, Any]]:
+    """Ingest runs atomically using one database connection and summary refresh.
+
+    Each input is an (artifact path, metadata) pair; metadata may be a dictionary,
+    a JSON path, an archive member path, or None for automatic discovery.
+    """
+    if force and clobber:
+        raise ValueError("Choose either force recovery or clobber replacement, not both")
+    required = required_columns(settings)
+    configured_types = configured_column_types(settings)
+    artifact_column = str(settings["input"].get("artifact_column", "artifact"))
+    column_types = {artifact_column: "VARCHAR", **configured_types}
+    rows = (_prepare_row(artifact, metadata, settings) for artifact, metadata in runs)
+    first_row = next(rows, None)
+    if first_row is None:
+        return []
+    database_settings = settings["database"]
+    database_path = Path(database_settings["path"])
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    results: list[dict[str, Any]] = []
+    with duckdb.connect(str(database_path)) as connection:
+        connection.execute("BEGIN TRANSACTION")
+        try:
+            for row in chain((first_row,), rows):
+                replaced_rows = 0
+                if "uid" in row:
+                    replaced_rows = handle_uid_conflict(
+                        connection,
+                        str(database_settings["runs_table"]),
+                        row["uid"],
+                        required,
+                        force=force,
+                        clobber=clobber,
+                    )
+                inferred_types = append_row(
+                    connection,
+                    str(database_settings["runs_table"]),
+                    row,
+                    column_types,
+                    replace_uid=row.get("uid") if replaced_rows else None,
+                )
+                results.append(
+                    {
+                        "database": str(database_path),
+                        "runs_table": database_settings["runs_table"],
+                        "summary_table": database_settings["summary_table"],
+                        "columns": list(row),
+                        "inferred_types": inferred_types,
+                        "replaced": replaced_rows > 0,
+                        "replaced_rows": replaced_rows,
+                    }
+                )
+            if results:
+                refresh_summary(connection, settings)
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        else:
+            connection.execute("COMMIT")
+    return results
+
+
 def ingest_run(
     artifact_dir: str | Path,
-    metadata_path: str | Path | None,
+    metadata_path: str | Path | dict[str, Any] | None,
     settings: dict[str, Any],
     *,
     force: bool = False,
     clobber: bool = False,
 ) -> dict[str, Any]:
     """Append metadata from an artifact directory or tar archive and refresh summaries."""
-    if force and clobber:
-        raise ValueError("Choose either force recovery or clobber replacement, not both")
-
-    artifact_path = Path(artifact_dir)
-    if artifact_path.is_dir():
-        metadata = read_directory_metadata(artifact_path, metadata_path)
-    elif artifact_path.is_file() and is_tar_archive(artifact_path):
-        metadata = read_archive_metadata(artifact_path, metadata_path)
-    elif artifact_path.is_file():
-        raise ValueError(f"Artifact file must be a .tar, .tar.gz, or .tgz archive: {artifact_path}")
-    else:
-        raise ValueError(f"Artifact path does not exist: {artifact_path}")
-
-    row = metadata_row(artifact_path, metadata, settings)
-    required = required_columns(settings)
-    validate_required_values(row, required)
-    configured_types = configured_column_types(settings)
-    artifact_column = str(settings["input"].get("artifact_column", "artifact"))
-    column_types = {artifact_column: "VARCHAR", **configured_types}
-    database_settings = settings["database"]
-    database_path = Path(database_settings["path"])
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    replaced_rows = 0
-    with duckdb.connect(str(database_path)) as connection:
-        connection.execute("BEGIN TRANSACTION")
-        try:
-            if "uid" in row:
-                replaced_rows = handle_uid_conflict(
-                    connection,
-                    str(database_settings["runs_table"]),
-                    row["uid"],
-                    required,
-                    force=force,
-                    clobber=clobber,
-                )
-            inferred_types = append_row(
-                connection,
-                str(database_settings["runs_table"]),
-                row,
-                column_types,
-                replace_uid=row.get("uid") if replaced_rows else None,
-            )
-            refresh_summary(connection, settings)
-        except Exception:
-            connection.execute("ROLLBACK")
-            raise
-        else:
-            connection.execute("COMMIT")
-
-    return {
-        "database": str(database_path),
-        "runs_table": database_settings["runs_table"],
-        "summary_table": database_settings["summary_table"],
-        "columns": list(row),
-        "inferred_types": inferred_types,
-        "replaced": replaced_rows > 0,
-        "replaced_rows": replaced_rows,
-    }
+    return ingest_runs([(artifact_dir, metadata_path)], settings, force=force, clobber=clobber)[0]

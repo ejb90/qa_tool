@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 import plotly.express as px
+from packaging.version import Version
 from plotly.graph_objects import Figure
 
 
@@ -14,9 +15,18 @@ def model_version_figure(runs: pd.DataFrame, model: str, metric: str, height: in
         .groupby("version", as_index=False)
         .agg(mean_value=(metric, "mean"), uncertainty=(metric, "std"), run_count=("uid", "count"))
     )
+    version_order = sorted(data["version"].unique(), key=Version)
+    data["version"] = pd.Categorical(data["version"], categories=version_order, ordered=True)
+    data = data.sort_values("version")
     data["uncertainty"] = data["uncertainty"].fillna(0.0)
     figure = px.line(
-        data, x="version", y="mean_value", error_y="uncertainty", markers=True, title=f"{model}: {metric} by version"
+        data,
+        x="version",
+        y="mean_value",
+        error_y="uncertainty",
+        markers=True,
+        category_orders={"version": version_order},
+        title=f"{model}: {metric} by version",
     )
     figure.update_layout(height=height, xaxis_title="Version", yaxis_title=metric)
     return figure
@@ -27,8 +37,19 @@ def versions_by_model_figure(runs: pd.DataFrame, metric: str, height: int) -> Fi
     data = runs.groupby(["version", "model"], as_index=False).agg(
         mean_value=(metric, "mean"), uncertainty=(metric, "std"), run_count=("uid", "count")
     )
+    version_order = sorted(data["version"].unique(), key=Version)
+    data["version"] = pd.Categorical(data["version"], categories=version_order, ordered=True)
+    data = data.sort_values("version")
     data["uncertainty"] = data["uncertainty"].fillna(0.0)
-    figure = px.line(data, x="version", y="mean_value", error_y="uncertainty", color="model", markers=True)
+    figure = px.line(
+        data,
+        x="version",
+        y="mean_value",
+        error_y="uncertainty",
+        color="model",
+        markers=True,
+        category_orders={"version": version_order},
+    )
     figure.update_layout(height=height, title=f"{metric} by version", xaxis_title="Version", yaxis_title=metric)
     return figure
 

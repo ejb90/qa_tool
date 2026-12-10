@@ -407,3 +407,46 @@ def test_checkout_bootstrap_watches_core_modules(tmp_path: Path, monkeypatch: py
     app = run_app(monkeypatch, write_settings(tmp_path, database_path))
     assert not app.exception
     assert file_in_pythonpath(str(core_path))
+
+
+def test_step_filter_selects_rows_for_aggregates(tmp_path: Path) -> None:
+    """A selected step restricts the rows used by dashboard statistics."""
+    database = tmp_path / "steps.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute(
+            "CREATE TABLE runs (uid VARCHAR, model VARCHAR, version VARCHAR, "
+            "date TIMESTAMP, step INTEGER, score DOUBLE)"
+        )
+        db.execute("INSERT INTO runs VALUES ('a', 'm', 'v1', '2026-01-01', 1, 2), ('b', 'm', 'v1', '2026-01-01', 2, 8)")
+    filters = RunFilters(models=("m",), versions=("v1",), step="1")
+    runs = load_runs(str(database), "model", "version", filters=filters)
+    assert runs["score"].mean() == 2
+
+
+def test_shared_field_filters_apply_to_run_and_summary_queries(tmp_path: Path) -> None:
+    """Multiple field filters restrict both loaded rows and aggregate statistics."""
+    database = tmp_path / "filter-fields.duckdb"
+    create_analysis_database(database)
+    filters = RunFilters(
+        models=("h2", "co2"),
+        versions=("v1.0", "v2.0"),
+        metadata=(("git_branch", "MAIN"), ("density", "1")),
+    )
+    runs = load_runs(str(database), "device", "release", filters=filters)
+    assert runs["uid"].tolist() == ["a"]
+    assert count_runs(str(database), "device", "release", filters=filters) == 1
+    no_match = RunFilters(models=("h2",), versions=("v1.0",), metadata=(("git_branch", "' OR 1=1 --"),))
+    assert count_runs(str(database), "device", "release", filters=no_match) == 0
+
+
+def test_dashboard_field_filter_controls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dashboard exposes run fields and accepts a shared field predicate."""
+    database = tmp_path / "filter-ui.duckdb"
+    create_analysis_database(database)
+    app = run_app(monkeypatch, write_settings(tmp_path, database))
+    app.session_state["main_tabs"] = "All Runs"
+    app.run(timeout=10)
+    app.multiselect(key="shared_filter_fields").set_value(["git_branch"]).run()
+    app.text_input(key="shared_filter_value:git_branch").set_value("release").run()
+    assert not app.exception
+    assert app.text_input(key="shared_filter_value:git_branch").value == "release"

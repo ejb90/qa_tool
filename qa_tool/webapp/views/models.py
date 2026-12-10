@@ -102,6 +102,7 @@ def show_model_version_plot(
     fig = px.line(
         plot_data,
         x="version",
+        category_orders={"version": version_order},
         y="mean_value",
         error_y="uncertainty",
         markers=True,
