@@ -167,7 +167,7 @@ reference selection, sample requirements, and interpretation.
 
 ## Filters and downloads
 
-Non-overview pages expose shared model, version, date, and metric filters. The All Runs tab can download the current bounded page as CSV, JSON, or a pandas pickle. Choose the table's columns and order in `[tables.all_runs].columns`.
+Run analysis pages expose shared model, version, date, and metric filters. Under **Filter by run fields**, select any additional columns and enter text to match their values. Matching is case-insensitive and uses the text representation of each value; multiple field filters are combined, and null values do not match. An empty text box imposes no restriction. If a `step` column exists, its dedicated selector can narrow the cohort to one step. These filters apply before model and version averages are calculated. Direct run links resolve their requested run independently, and What’s New and Trends use their own time windows. The All Runs tab can download the current bounded page as CSV, JSON, or a pandas pickle. Choose the table's columns and order in `[tables.all_runs].columns`.
 
 ![All Runs page with shared sidebar filters and detailed run table](assets/webapp-all-runs.png){ loading=lazy }
 

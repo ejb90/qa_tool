@@ -476,7 +476,7 @@ def doctor(
 @click.option(
     "--metadata",
     type=click.Path(path_type=Path),
-    help="Metadata JSON path, or member path when ingesting an archive.",
+    help="Metadata JSON file path, or archive member path (a local file takes precedence).",
 )
 @click.option("--settings", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--database", type=click.Path(path_type=Path), help="Override the ingestion database path.")

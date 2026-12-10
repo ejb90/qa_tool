@@ -44,6 +44,8 @@ qa-tool ingest results/my-run.tar.gz
 
 The archive can contain nested directories. QA Tool uses its sole JSON member as metadata, or prefers a file named `metadata.json` when the archive also contains other JSON artifacts. The Parquet files do not need to be named or referenced by the metadata; recording the archive as the run's artifact location associates every file in it with that run.
 
+An explicit `--metadata` may also name a local JSON file outside the archive. If a local file and an archive member have the same path, the local file takes precedence.
+
 If an archive has several possible metadata JSON files and none is uniquely named `metadata.json`, select the member explicitly using its archive-relative path:
 
 ```bash
@@ -206,6 +208,26 @@ An empty `include` list selects every top-level key. `exclude` removes selected 
 
 `required` names stored columns after rename rules have been applied. By default, `uid`, `model`, `version`, and `date` must be present and non-null, and `date` must be parseable. Override the list only when intentionally building a database for a different consumer.
 
+The default settings declare `date = "TIMESTAMP"`; existing text date columns are converted on ingestion when all stored values can be cast. Override the type explicitly if a different representation is required.
+
+The Python API accepts a metadata dictionary directly: `ingest_run(artifact_path, metadata_dict, settings)`, using settings from `qa_tool.ingest.settings.load_settings`. For multiple runs, use `ingest_runs` to reuse one connection and transaction and refresh the summary once:
+
+```python
+from qa_tool.ingest import ingest_runs
+from qa_tool.ingest.settings import load_settings
+
+settings = load_settings("ingest.toml")
+metadata_1 = {"uid": "1", "model": "model-a", "version": "v1", "date": "2026-01-01"}
+metadata_2 = {"uid": "2", "model": "model-a", "version": "v1", "date": "2026-01-02"}
+runs = [
+    ("store/run-1", metadata_1),
+    ("store/run-2", metadata_2),
+]
+results = ingest_runs(runs, settings)
+```
+
+Here `metadata_1` and `metadata_2` are Python dictionaries; they do not need to be written to JSON files. Each pair can also use a metadata JSON path, an archive member path, or `None` for discovery. An iterable or generator can supply the pairs. The function returns one result per run in input order, applies the same `force` and `clobber` rules as `ingest_run`, and rolls back all database changes if any run fails. An empty iterable leaves the database untouched. Rows are still validated and inserted individually, so gains depend on the workload and database size. Keep transactions reasonably sized for very large imports.
+
 `[input.types]` optionally declares authoritative DuckDB types. Supported declarations are `BIGINT`, `BOOLEAN`, `DATE`, `DOUBLE`, `JSON`, `TIMESTAMP`, `TIMESTAMPTZ`, and `VARCHAR`. Declared columns are created even when their first value is `null`. Every non-null value is checked before the database schema is changed; incompatible values reject the complete ingestion. Undeclared fields continue to infer their type from their first non-null value. When a new type is inferred, the CLI prints a warning and ready-to-copy `[input.types]` entries; later rows using the already established type do not repeat that warning.
 
 ## Schema evolution
@@ -278,3 +300,5 @@ them as `VARCHAR` when using explicit field types. A custom status field or
 exit-code column can be mapped with `[trends].status_column`, `failed_statuses`,
 and `passed_statuses`. Missing and unrecognised outcomes are reported as
 unknown, not silently treated as passes. See [model failure rates](activity.md#model-failure-rates-and-platform-robustness).
+
+When runs include a `step` metadata column, the dashboard sidebar offers a Step filter. Selecting a step restricts the runs used for model and version averages; “All steps” retains every run.

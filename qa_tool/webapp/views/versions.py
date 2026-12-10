@@ -81,7 +81,7 @@ def show_version_plots(
 
     selected_metric = st.selectbox("Plot metric", metrics, key=shared_key("versions_plot_metric", metrics))
 
-    version_order = sorted(filtered["version"].unique(), key=Version, reverse=True)
+    version_order = sorted(filtered["version"].unique(), key=Version)
     plot_data = (
         filtered.groupby(["version", "model"], as_index=False)
         .agg(
@@ -102,6 +102,7 @@ def show_version_plots(
     fig = px.line(
         plot_data,
         x="version",
+        category_orders={"version": version_order},
         y="mean_value",
         error_y="uncertainty",
         color="model",

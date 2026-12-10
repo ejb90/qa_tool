@@ -77,6 +77,8 @@ class RunFilters:
     end_date: date | None = None
     # Exact Run Detail links resolve independently of shared cohort filters.
     uid: str | None = None
+    step: str | None = None
+    metadata: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ class RunFilterOptions:
     versions: tuple[str, ...]
     min_date: date
     max_date: date
+    steps: tuple[str, ...] = ()
+    fields: tuple[str, ...] = ()
 
 
 def database_revision(db_path: str | Path) -> DatabaseRevision:
@@ -241,6 +245,12 @@ def _where_sql(
                 parameters.extend(values)
             else:
                 clauses.append("FALSE")
+        for column, value in filters.metadata:
+            clauses.append(f"contains(lower(CAST({_quote_identifier(column)} AS VARCHAR)), lower(?))")
+            parameters.append(value)
+        if filters.step is not None:
+            clauses.append('CAST("step" AS VARCHAR) = ?')
+            parameters.append(filters.step)
         if filters.start_date is not None:
             clauses.append(f"{_quote_identifier('date')} >= ?")
             parameters.append(filters.start_date)
@@ -288,12 +298,30 @@ def load_run_filter_options(
                 f"WHERE {_quote_identifier(version_column)} IS NOT NULL"
             ).fetchall()
         )
+        columns = {row[0] for row in connection.execute("DESCRIBE runs").fetchall()}
+        steps = (
+            tuple(
+                row[0]
+                for row in connection.execute(
+                    'SELECT DISTINCT CAST("step" AS VARCHAR) FROM runs WHERE "step" IS NOT NULL ORDER BY 1'
+                ).fetchall()
+            )
+            if "step" in columns
+            else ()
+        )
         bounds = connection.execute(
             f"SELECT MIN({_quote_identifier('date')}), MAX({_quote_identifier('date')}) FROM runs"
         ).fetchone()
     if bounds is None or bounds[0] is None or bounds[1] is None:
         raise ValueError("The runs table contains no dated rows")
-    return RunFilterOptions(models, versions, pd.Timestamp(bounds[0]).date(), pd.Timestamp(bounds[1]).date())
+    return RunFilterOptions(
+        models,
+        versions,
+        pd.Timestamp(bounds[0]).date(),
+        pd.Timestamp(bounds[1]).date(),
+        steps,
+        tuple(sorted(columns - {model_column, version_column, "date", "step"})),
+    )
 
 
 def normalize_run_columns(
@@ -496,6 +524,25 @@ def select_run_filters(
             default=sorted(options.versions, key=Version),
             key=shared_key("shared_versions", sorted(options.versions, key=Version), kind="multi"),
         )
+        step = None
+        if options.steps:
+            step = st.selectbox(
+                "Step",
+                [None, *options.steps],
+                format_func=lambda value: "All steps" if value is None else value,
+                key=shared_key("shared_step", [None, *options.steps]),
+            )
+        fields = st.multiselect(
+            "Filter by run fields",
+            list(options.fields),
+            key=shared_key("shared_filter_fields", options.fields, kind="multi"),
+            help="Each field must contain the entered text; filters are combined.",
+        )
+        metadata = []
+        for field in fields:
+            value = st.text_input(f"{field} contains", key=shared_key(f"shared_filter_value:{field}", kind="text"))
+            if value:
+                metadata.append((field, value))
         selected_metrics = st.multiselect(
             "Table metrics",
             metrics,
@@ -511,7 +558,9 @@ def select_run_filters(
             key=shared_key("shared_dates", kind="dates", minimum=options.min_date, maximum=options.max_date),
         )
     start_date, end_date = date_range if len(date_range) == 2 else (None, None)
-    return RunFilters(tuple(models), tuple(versions), start_date, end_date), selected_metrics
+    return RunFilters(
+        tuple(models), tuple(versions), start_date, end_date, step=step, metadata=tuple(metadata)
+    ), selected_metrics
 
 
 def show_downloads(filtered: pd.DataFrame, *, label: str = "filtered rows") -> None:
